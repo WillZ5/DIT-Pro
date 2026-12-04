@@ -4,10 +4,14 @@
 
 Professional card offload engine for film production. Built with Tauri 2.0, React/TypeScript, and Rust.
 
+## 2.0.0
+
+macOS, Windows, and Docker share the desktop interface. The NAS service runs offloads and MHL verification directly on the storage host while showing per-file progress, throughput, and ETA in the browser. After a container restart, it continues the same job and reuses completed, verified files. Desktop update checks and website downloads point to official releases. [TerraMaster Compose setup](nas/README.md) · [Device-independent qualification](docs/TESTING_CN.md)
+
 ## Features
 
 - **Multi-destination copy** with parallel write and 4MB atomic buffering
-- **Hash verification** (XXH64 / XXH3 / XXH128 / SHA-256 / MD5), 10+ GB/s throughput
+- **Hash verification** (XXH64 / XXH3 / XXH128 / SHA-256 / MD5) with a reproducible per-algorithm throughput benchmark
 - **ASC MHL v2.0** manifest generation and chain integrity
 - **Cascading copy** -- fast SSD first, then auto-cascade to slower targets
 - **Conflict detection** with per-file resolution (skip / overwrite / keep both)

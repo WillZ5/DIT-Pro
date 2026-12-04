@@ -28,7 +28,7 @@ export const navItemActive = (label: string) =>
 export const JOBS_VIEW = ".jobs-view";
 export const VOLUME_VIEW = ".volume-view";
 export const PRESETS_VIEW = ".presets-layout";
-export const SETTINGS_VIEW = ".settings-view";
+export const SETTINGS_VIEW = ".app-settings-view";
 
 // ── Volume cards ────────────────────────────────────────────────────
 export const VOLUME_CARD = ".volume-card";
@@ -45,7 +45,7 @@ export const ALGO_CHIP = ".algo-chip";
 export const ALGO_CHIP_ACTIVE = ".algo-chip.algo-chip--active";
 
 // ── Settings ────────────────────────────────────────────────────────
-export const SETTINGS_SECTION = "section.settings-section";
+export const SETTINGS_SECTION = ".app-settings-view section.settings-section";
 export const SAVE_BUTTON = "button.btn-primary";
 export const IO_TABLE_ROW = ".io-table-row";
 

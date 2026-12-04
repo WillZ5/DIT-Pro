@@ -6,6 +6,9 @@
 //! - Multi-generation copy tracking (which copies live on which volumes)
 //! - Last-seen info per volume (who connected it, when)
 
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod linux;
+
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
@@ -179,14 +182,12 @@ fn get_volume_space_statvfs(path: &Path) -> Result<VolumeSpaceInfo> {
     })
 }
 
-/// Parse `df -k <path>` output to get space info.
-/// Used as fallback when statvfs returns garbage (common on SMB/NFS mounts).
+/// Use the portable, single-line-per-filesystem format on macOS and Linux.
 #[cfg(unix)]
 fn get_volume_space_df(path: &Path) -> Result<VolumeSpaceInfo> {
-    use std::process::Command;
-
-    let output = Command::new("df")
-        .args(["-k", &path.to_string_lossy()])
+    let output = std::process::Command::new("df")
+        .arg("-Pk")
+        .arg(path)
         .output()
         .context("Failed to run df")?;
 
@@ -194,47 +195,38 @@ fn get_volume_space_df(path: &Path) -> Result<VolumeSpaceInfo> {
         anyhow::bail!("df failed for {:?}", path);
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    // df -k output: "Filesystem 1024-blocks Used Available Capacity ..."
-    // Skip header line, parse second line
-    let data_line = stdout
+    parse_df_space(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(unix)]
+fn parse_df_space(stdout: &str) -> Result<VolumeSpaceInfo> {
+    let line = stdout
         .lines()
         .nth(1)
         .context("df output missing data line")?;
-
-    // Fields may be separated by variable whitespace.
-    // For network mounts the filesystem field can contain spaces (e.g. "//user@host/share"),
-    // so parse from the end to get the numeric fields reliably.
-    let fields: Vec<&str> = data_line.split_whitespace().collect();
-    // Typical df -k output fields (macOS):
-    //   Filesystem  1024-blocks  Used  Available  Capacity  iused  ifree  %iused  Mounted-on
-    // We need at least: total(1), used(2), available(3), capacity(4)
-    if fields.len() < 5 {
-        anyhow::bail!("df output too few fields: {}", data_line);
-    }
-
-    // Parse from right: Mounted-on(-1), %iused(-2), ifree(-3), iused(-4),
-    //                    Capacity(-5), Available(-6), Used(-7), 1024-blocks(-8)
-    // On macOS `df -k` has 9 columns. Parse by index from end for robustness.
-    let len = fields.len();
-    let total_kb: u64 = fields[len - 8].parse().unwrap_or(0);
-    let used_kb: u64 = fields[len - 7].parse().unwrap_or(0);
-    let available_kb: u64 = fields[len - 6].parse().unwrap_or(0);
-
-    let total_bytes = total_kb * 1024;
-    let used_bytes = used_kb * 1024;
-    let available_bytes = available_kb * 1024;
-    let usage_percent = if total_bytes > 0 {
-        (used_bytes as f64 / total_bytes as f64) * 100.0
-    } else {
-        0.0
-    };
+    // Filesystem and mount names may contain spaces. Locate the numeric columns
+    // immediately before the capacity percentage, independent of either name.
+    let fields: Vec<_> = line.split_whitespace().skip(1).collect();
+    let (total, used, available) = fields
+        .windows(4)
+        .find_map(|cols| {
+            cols[3].strip_suffix('%')?.parse::<u16>().ok()?;
+            let total = cols[0].parse::<u64>().ok()?.checked_mul(1024)?;
+            let used = cols[1].parse::<u64>().ok()?.checked_mul(1024)?;
+            let available = cols[2].parse::<i64>().ok()?.max(0) as u64;
+            Some((total, used, available.checked_mul(1024)?))
+        })
+        .context("df output missing valid capacity columns")?;
+    anyhow::ensure!(
+        total > 0 && available <= total && used <= total,
+        "Invalid df capacity"
+    );
 
     Ok(VolumeSpaceInfo {
-        total_bytes,
-        available_bytes,
-        used_bytes,
-        usage_percent,
+        total_bytes: total,
+        available_bytes: available,
+        used_bytes: used,
+        usage_percent: used as f64 / total as f64 * 100.0,
     })
 }
 
@@ -294,38 +286,36 @@ pub fn get_volume_space(_path: &Path) -> Result<VolumeSpaceInfo> {
 // macOS — Device type detection via diskutil + mount
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Detect device type and file system for a mounted volume using `mount` and `diskutil info`.
-/// Returns (DeviceType, Option<file_system_name>).
+/// Extract network filesystem types once per inventory snapshot. Match the full
+/// mount point so /Volumes/NAS does not accidentally match /Volumes/NAS-2.
 #[cfg(target_os = "macos")]
-fn detect_device_info(mount_point: &str) -> (DeviceType, Option<String>) {
-    use std::process::Command;
+fn mac_network_mounts(table: &str) -> std::collections::HashMap<&str, &str> {
+    table
+        .lines()
+        .filter_map(|line| {
+            let (source_and_path, options) = line.rsplit_once(" (")?;
+            let (_, path) = source_and_path.split_once(" on ")?;
+            let kind = match options.trim_end_matches(')').split(',').next()? {
+                "smbfs" => "SMB",
+                "nfs" => "NFS",
+                "afpfs" => "AFP",
+                "webdav" => "WebDAV",
+                "cifs" => "CIFS",
+                _ => return None,
+            };
+            Some((path, kind))
+        })
+        .collect()
+}
 
-    // First check `mount` output for network filesystem types — more reliable
-    // than `diskutil info` for network shares (SMB, NFS, AFP, WebDAV, CIFS).
-    if let Ok(mount_output) = Command::new("mount").output() {
-        let mounts = String::from_utf8_lossy(&mount_output.stdout);
-        for line in mounts.lines() {
-            if line.contains(mount_point) {
-                let lower = line.to_lowercase();
-                // Extract fs type from mount output: "... on /Volumes/X (smbfs, ...)"
-                let fs = if lower.contains("smbfs") {
-                    Some("SMB".to_string())
-                } else if lower.contains("nfs") {
-                    Some("NFS".to_string())
-                } else if lower.contains("afpfs") {
-                    Some("AFP".to_string())
-                } else if lower.contains("webdav") {
-                    Some("WebDAV".to_string())
-                } else if lower.contains("cifs") {
-                    Some("CIFS".to_string())
-                } else {
-                    None
-                };
-                if fs.is_some() {
-                    return (DeviceType::Network, fs);
-                }
-            }
-        }
+#[cfg(target_os = "macos")]
+fn detect_device_info(
+    mount_point: &str,
+    mounts: &std::collections::HashMap<&str, &str>,
+) -> (DeviceType, Option<String>) {
+    use std::process::Command;
+    if let Some(kind) = mounts.get(mount_point) {
+        return (DeviceType::Network, Some((*kind).to_owned()));
     }
 
     // Fall through to diskutil for local devices
@@ -656,12 +646,6 @@ fn query_physical_disk_wmi_inner(drive_letter: &str) -> Option<PhysicalDiskInfo>
     })
 }
 
-/// Fallback for non-macOS, non-Windows
-#[cfg(not(any(target_os = "macos", windows)))]
-fn detect_device_info(_mount_point: &str) -> (DeviceType, Option<String>) {
-    (DeviceType::Unknown, None)
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // Volume enumeration — platform dispatch
 // ═══════════════════════════════════════════════════════════════════════════
@@ -670,13 +654,17 @@ fn detect_device_info(_mount_point: &str) -> (DeviceType, Option<String>) {
 pub async fn list_mounted_volumes() -> Result<Vec<VolumeInfo>> {
     #[cfg(target_os = "macos")]
     {
-        list_mounted_volumes_macos().await
+        tokio::task::spawn_blocking(list_mounted_volumes_macos).await?
     }
     #[cfg(windows)]
     {
         list_mounted_volumes_windows().await
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        tokio::task::spawn_blocking(linux::list).await?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         Ok(Vec::new())
     }
@@ -684,17 +672,21 @@ pub async fn list_mounted_volumes() -> Result<Vec<VolumeInfo>> {
 
 /// macOS: List mounted volumes by reading /Volumes directory.
 #[cfg(target_os = "macos")]
-async fn list_mounted_volumes_macos() -> Result<Vec<VolumeInfo>> {
+fn list_mounted_volumes_macos() -> Result<Vec<VolumeInfo>> {
     let volumes_dir = Path::new("/Volumes");
     if !volumes_dir.exists() {
         return Ok(Vec::new());
     }
 
     let mut volumes = Vec::new();
-    let mut entries = tokio::fs::read_dir(volumes_dir).await?;
-
-    while let Some(entry) = entries.next_entry().await? {
-        let path = entry.path();
+    let mount_output = std::process::Command::new("mount").output().ok();
+    let mount_table = mount_output
+        .as_ref()
+        .and_then(|out| std::str::from_utf8(&out.stdout).ok())
+        .unwrap_or_default();
+    let mounts = mac_network_mounts(mount_table);
+    for entry in std::fs::read_dir(volumes_dir)? {
+        let path = entry?.path();
         if !path.is_dir() {
             continue;
         }
@@ -713,7 +705,7 @@ async fn list_mounted_volumes_macos() -> Result<Vec<VolumeInfo>> {
         };
 
         // Detect device type and file system (SSD/HDD/SD/RAID/Network + ExFAT/APFS/etc.)
-        let (device_type, file_system) = detect_device_info(&mount_point);
+        let (device_type, file_system) = detect_device_info(&mount_point, &mounts);
 
         // Use a stable, deterministic ID based on mount point so that
         // repeated polls return the same ID for the same volume.
@@ -1047,6 +1039,53 @@ mod tests {
 
         assert!(space.is_critically_low());
         assert!(space.is_low());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn network_volumes_share_one_mount_snapshot() {
+        let snapshot = "host:/nfs on /Volumes/NAS (nfs, mounted by dit)\n//host/Camera on /Volumes/NAS backup (smbfs, nodev)\n/dev/disk3s1 on /Volumes/Local (apfs, local)";
+        let mounts = mac_network_mounts(snapshot);
+        assert_eq!(
+            detect_device_info("/Volumes/NAS", &mounts),
+            (DeviceType::Network, Some("NFS".into()))
+        );
+        assert_eq!(
+            detect_device_info("/Volumes/NAS backup", &mounts),
+            (DeviceType::Network, Some("SMB".into()))
+        );
+        assert!(!mounts.contains_key("/Volumes/Local"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn df_space_handles_portable_columns_and_spaces_in_paths() {
+        for row in [
+            "/dev/root 100 25 75 25% /",
+            "//studio/Camera A 100 25 75 25% /Volumes/Camera A",
+        ] {
+            let info = parse_df_space(&format!(
+                "Filesystem 1024-blocks Used Available Capacity Mounted on\n{row}"
+            ))
+            .unwrap();
+            assert_eq!(
+                (info.total_bytes, info.used_bytes, info.available_bytes),
+                (102400, 25600, 76800)
+            );
+            assert_eq!(info.usage_percent, 25.0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn df_space_rejects_missing_or_inconsistent_measurements() {
+        for row in [
+            "/dev/root 100 25 75 /",
+            "/dev/root 100 25 125 25% /",
+            "/dev/root 18446744073709551615 25 75 25% /",
+        ] {
+            assert!(parse_df_space(&format!("header\n{row}")).is_err());
+        }
     }
 
     #[cfg(unix)]

@@ -1,8 +1,9 @@
-import { useState, useCallback, useEffect } from "react";
-import { safeInvoke, isTauri, convertPathToSrc } from "../../utils/tauriCompat";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { safeInvoke, isTauri, IS_NAS, convertPathToSrc } from "../../utils/tauriCompat";
 import { useI18n } from "../../i18n";
 import { pathBasename } from "../../utils/pathDisplay";
 import type { CommandResult, RushesLogReport } from "../../types";
+import { downloadedFileName, type NasDownload } from "../downloadNasFile";
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1099511627776) return `${(bytes / 1099511627776).toFixed(1)} TB`;
@@ -30,29 +31,35 @@ export function RushesLogView() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  const requestId = useRef<symbol | null>(null);
   const loadLog = useCallback(async () => {
-    if (!selectedDate) return;
-    setLoading(true);
+    const id = Symbol();
+    requestId.current = id;
+    setReport(null);
+    setLoading(Boolean(selectedDate));
     setError(null);
     setSuccessMsg(null);
+    if (!selectedDate) return;
     try {
       const result = await safeInvoke<CommandResult<RushesLogReport>>("get_rushes_log", {
         date: selectedDate,
       });
+      if (id !== requestId.current) return;
       if (result.success && result.data) {
         setReport(result.data);
       } else {
         setError(result.error || "Failed to load rushes log");
       }
     } catch (err) {
-      setError(String(err));
+      if (id === requestId.current) setError(String(err));
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }, [selectedDate]);
 
   useEffect(() => {
     void loadLog();
+    return () => { requestId.current = null; };
   }, [loadLog]);
 
   const handleExport = async (format: "csv" | "tsv" | "xlsx" | "pdf") => {
@@ -84,18 +91,19 @@ export function RushesLogView() {
           return;
         }
         outputPath = chosen;
-      } else {
+      } else if (!IS_NAS) {
         outputPath = `/tmp/rushes-log-${selectedDate}.${format}`;
       }
 
-      const result = await safeInvoke<CommandResult<string>>("export_rushes_log", {
+      const result = await safeInvoke<CommandResult<string | NasDownload>>("export_rushes_log", {
         date: selectedDate,
         format,
-        outputPath,
+        ...(IS_NAS ? {} : { outputPath }),
         locale,
       });
       if (result.success && result.data) {
-        setSuccessMsg(`${t.rushesLog.savedTo} ${result.data}`);
+        const name = downloadedFileName(result.data);
+        setSuccessMsg(`${IS_NAS ? t.common.downloadStarted : t.rushesLog.savedTo} ${name}`);
       } else {
         setError(result.error || "Export failed");
       }
@@ -157,11 +165,12 @@ export function RushesLogView() {
         <div className="rushes-log-toolbar">
           <input
             type="date"
+            aria-label={t.rushesLog.selectDate}
             className="settings-input rushes-date-input"
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
           />
-          <button className="btn-primary" onClick={loadLog} disabled={loading}>
+          <button className="btn-primary" onClick={loadLog} disabled={!selectedDate || loading}>
             {loading ? "..." : t.rushesLog.generateLog}
           </button>
         </div>
@@ -181,7 +190,7 @@ export function RushesLogView() {
         </div>
       )}
 
-      {!report && !loading && (
+      {!report && !loading && !error && (
         <div className="empty-state">
           <h3>{t.rushesLog.noData}</h3>
           <p>{t.rushesLog.noDataHint}</p>
@@ -269,7 +278,8 @@ export function RushesLogView() {
                     <td className="rushes-cell-num">{entry.avgSpeedMbps.toFixed(1)} MB/s</td>
                     <td>
                       <span className={`rushes-status-badge ${statusClass(entry.backupStatus)}`}>
-                        {entry.backupStatus}
+                        {{Verified: t.rushesLog.verified, Partial: t.rushesLog.partial,
+                          Failed: t.rushesLog.failed, Pending: t.rushesLog.pending}[entry.backupStatus] ?? entry.backupStatus}
                       </span>
                     </td>
                     <td>

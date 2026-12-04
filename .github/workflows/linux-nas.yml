@@ -1,0 +1,211 @@
+name: Linux desktop and NAS
+
+on:
+  push:
+    branches: [codex/2.0-beta, 'codex/release-*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-nas-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_BUILD_JOBS: "2"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  desktop-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/website/software/
+      - name: Install desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev libssl-dev librsvg2-dev fonts-liberation fonts-wqy-microhei
+      - name: Check formatting and lints
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked -p dit-pro --all-targets -- -D warnings
+      - name: Run Rust tests with isolated, sequential disk fixtures
+        env:
+          RUST_TEST_THREADS: "1"
+        run: |
+          df -h .
+          cargo test --locked -p dit-pro
+
+  deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/website/software/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install desktop and smoke test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev libssl-dev librsvg2-dev webkit2gtk-driver xvfb xauth dbus-x11 dunst
+          cargo install --locked tauri-driver --version 2.0.6
+      - name: Build and install the Debian package
+        run: |
+          npm ci
+          scripts/build-linux-deb.sh
+          packages=(output/linux/*.deb)
+          test "${#packages[@]}" -eq 1
+          dpkg-deb --info "${packages[0]}"
+          sudo apt-get install -y "./${packages[0]}"
+          test -x /usr/bin/dit-pro
+      - name: Check the installed WebKit app, native IPC and XDG state
+        timeout-minutes: 5
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/dit-desktop-data
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          xvfb-run -a dbus-run-session -- python3 - <<'PY'
+          import json
+          import os
+          import socket
+          import sqlite3
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          def api(path, payload=None):
+              data = json.dumps(payload).encode() if payload is not None else None
+              request = urllib.request.Request("http://127.0.0.1:4444/" + path, data,
+                                               {"Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(request, timeout=45) as response:
+                      return json.load(response)["value"]
+              except urllib.error.HTTPError as exc:
+                  raise RuntimeError(exc.read().decode()) from exc
+
+          notification_daemon = subprocess.Popen(["dunst"])
+          driver = subprocess.Popen(["tauri-driver"])
+          try:
+              for _ in range(100):
+                  try:
+                      with socket.create_connection(("127.0.0.1", 4444), timeout=.5):
+                          break
+                  except OSError:
+                      if driver.poll() is not None:
+                          raise RuntimeError("tauri-driver exited")
+                      time.sleep(.1)
+              session = api("session", {"capabilities": {"alwaysMatch": {
+                  "tauri:options": {"application": "/usr/bin/dit-pro"}}}})["sessionId"]
+              endpoint = f"session/{session}/execute/"
+              for _ in range(100):
+                  if api(endpoint + "sync", {"script": "return !!document.querySelector('nav.sidebar')", "args": []}):
+                      break
+                  time.sleep(.1)
+              else:
+                  raise RuntimeError("Installed frontend did not render")
+              result = api(endpoint + "async", {"script": """
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const invoke = window.__TAURI_INTERNALS__.invoke;
+                  const volumes = await invoke('list_volumes');
+                  const root = volumes.data.find(v => v.mountPoint === '/');
+                  if (!root || !root.isMounted || root.totalBytes <= 0) throw Error('Root disk unavailable');
+                  const {data: settings} = await invoke('get_settings');
+                  settings.offload.maxRetries = 7;
+                  if (!(await invoke('save_settings', {settings})).success) throw Error('Settings save failed');
+                  if ((await invoke('plugin:tray|get_by_id', {id: 'main-tray'})) == null) throw Error('Tray missing');
+                  if (!await invoke('plugin:notification|is_permission_granted')) throw Error('Notifications unavailable');
+                  await invoke('plugin:notification|notify', {options: {title: 'DIT Pro Linux smoke', body: 'Offload completed'}});
+                  return 'ok';
+                })().then(done, err => done(String(err)));
+              """, "args": []})
+              assert result == "ok", result
+              for _ in range(30):
+                  displayed = subprocess.check_output(["dunstctl", "count", "displayed"], text=True)
+                  if int(displayed.strip()) > 0:
+                      break
+                  time.sleep(.1)
+              else:
+                  raise RuntimeError("Desktop daemon did not display the notification")
+              app_data = Path(os.environ["XDG_DATA_HOME"]) / "com.ditpro.desktop"
+              assert json.loads((app_data / "settings.json").read_text())["offload"]["maxRetries"] == 7
+              with sqlite3.connect(f"file:{app_data}/dit-pro.db?mode=ro", uri=True) as db:
+                  assert db.execute("PRAGMA quick_check").fetchone() == ("ok",)
+              print("Installed desktop passed WebKit rendering, root volume, tray, displayed notification, settings and SQLite checks.")
+          finally:
+              driver.terminate()
+              notification_daemon.terminate()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DIT-Pro-linux-amd64-deb
+          path: output/linux/*.deb
+          if-no-files-found: error
+
+  nas:
+    name: NAS Compose (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/website/software/
+      - name: Build native OCI image
+        run: |
+          docker build -f nas/Dockerfile -t dit-pro-nas:2.0.0 .
+          test "$(docker image inspect -f '{{.Architecture}}' dit-pro-nas:2.0.0)" = "${{ matrix.arch }}"
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.version" }}' dit-pro-nas:2.0.0)" = 2.0.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build the desktop web distribution for byte comparison
+        run: npm ci && npm run build
+      - name: Exercise the installed worker over HTTP with Docker Compose
+        run: |
+          python3 nas/test_console.py --image dit-pro-nas:2.0.0 --evidence "output/nas-recovery-${{ matrix.arch }}.json"
+          python3 nas/test_workspace.py --image dit-pro-nas:2.0.0
+          python3 nas/test_shared.py --image dit-pro-nas:2.0.0 --dist dist
+      - name: Save the verified NAS image
+        if: startsWith(github.ref, 'refs/heads/codex/release-')
+        run: docker image save --output "output/dit-pro-nas_2.0.0_linux-${{ matrix.arch }}.tar" dit-pro-nas:2.0.0
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/heads/codex/release-')
+        with:
+          name: DIT-Pro-NAS-linux-${{ matrix.arch }}
+          path: output/dit-pro-nas_2.0.0_linux-${{ matrix.arch }}.tar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NAS-recovery-${{ matrix.arch }}
+          path: output/nas-recovery-${{ matrix.arch }}.json
+          if-no-files-found: error

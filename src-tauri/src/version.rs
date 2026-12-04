@@ -160,7 +160,7 @@ impl Default for VersionInfo {
 
 // ─── Update Checker ─────────────────────────────────────────────────────────
 
-/// Result of checking for a newer release on GitHub / Gitee.
+/// Result of checking for a newer release through the DIT Pro website.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheckResult {
@@ -172,9 +172,9 @@ pub struct UpdateCheckResult {
     pub current_version: String,
     /// Release notes / body (Markdown)
     pub release_notes: String,
-    /// Direct URL to the release page
+    /// Website URL that lets the user select a download source
     pub release_url: String,
-    /// Download URL for the DMG asset (if found)
+    /// Website fallback installer for the current desktop platform (if available)
     pub download_url: Option<String>,
     /// Published date
     pub published_at: String,
@@ -259,18 +259,27 @@ fn parse_numeric_identifier(value: &str) -> Option<u64> {
 
 const WEBSITE_HOME: &str = "https://ditpro.negdims.com/";
 const WEBSITE_LATEST: &str = "https://ditpro.negdims.com/software/latest.json";
-const WEBSITE_LATEST_BETA: &str = "https://ditpro.negdims.com/software/latest-beta.json";
 
-/// Shape of the website's `/software/latest.json` (fallback source).
-/// Extra fields kept for forward compatibility with the JSON schema.
+/// Fields consumed from the website's official release manifest.
 #[derive(Debug, Deserialize)]
-#[allow(dead_code)]
 struct WebsiteLatest {
     tag_name: String,
+    #[serde(default)]
+    prerelease: bool,
     body: Option<String>,
-    html_url: String,
     published_at: Option<String>,
     download_url: Option<String>,
+    windows_download_url: Option<String>,
+}
+
+impl WebsiteLatest {
+    fn download_url_for(&self, platform: &str) -> Option<&str> {
+        match platform {
+            "macos" => self.download_url.as_deref(),
+            "windows" => self.windows_download_url.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 fn normalize_version_tag(version: &str) -> String {
@@ -381,107 +390,67 @@ fn parse_stable_version_meta(html: &str) -> Option<String> {
 }
 
 fn is_stable_version_tag(version: &str) -> bool {
-    // Validate format: must be vX.X.X
-    version.starts_with('v')
-        && version[1..].split('.').count() == 3
-        && version[1..].split('.').all(|p| p.parse::<u64>().is_ok())
+    let Some(version) = version.strip_prefix('v') else {
+        return false;
+    };
+    version.split('.').count() == 3
+        && version.split('.').all(|part| {
+            part.bytes().all(|byte| byte.is_ascii_digit())
+                && (part == "0" || !part.starts_with('0'))
+                && part.parse::<u64>().is_ok()
+        })
 }
 
 /// Shared update check implementation with injectable endpoints for tests.
-#[cfg(test)]
 async fn check_for_update_from_sources(
     current: &str,
     website_home: &str,
     website_latest: &str,
 ) -> Result<UpdateCheckResult, String> {
-    check_for_update_from_sources_with_beta(current, website_home, website_latest, None).await
-}
-
-async fn check_for_update_from_sources_with_beta(
-    current: &str,
-    website_home: &str,
-    website_latest: &str,
-    website_latest_beta: Option<&str>,
-) -> Result<UpdateCheckResult, String> {
-    if current.contains('-') {
-        if let Some(beta_url) = website_latest_beta {
-            match fetch_json::<WebsiteLatest>(beta_url, 3, 10).await {
-                Ok(w) => {
-                    let beta_version = normalize_version_tag(&w.tag_name);
-                    let remote_ver = beta_version.trim_start_matches('v');
-                    if is_newer(current, remote_ver) {
-                        return Ok(UpdateCheckResult {
-                            has_update: true,
-                            latest_version: beta_version,
-                            current_version: normalize_version_tag(current),
-                            release_notes: w.body.unwrap_or_default(),
-                            release_url: website_home.to_string(),
-                            download_url: w.download_url,
-                            published_at: w.published_at.unwrap_or_default(),
-                        });
-                    }
-                }
-                Err(err) => {
-                    log::warn!("Update check: latest-beta.json failed: {}", err);
-                }
-            }
-        }
-    }
-
-    // ── Primary: stable manifest ──
-    let manifest = match fetch_json::<WebsiteLatest>(website_latest, 3, 10).await {
-        Ok(w) => {
-            log::info!(
-                "Update check: fetched from latest.json (tag={})",
-                w.tag_name
-            );
-            Some(w)
-        }
-        Err(json_err) => {
-            log::warn!(
-                "Update check: latest.json failed: {}, trying website meta fallback...",
-                json_err
-            );
-            None
-        }
-    };
-
-    // ── Fallback: hidden website meta tag ──
-    let (final_version, final_notes, final_download, final_published) = if let Some(w) = manifest {
-        (
-            normalize_version_tag(&w.tag_name),
-            w.body.unwrap_or_default(),
-            w.download_url,
-            w.published_at.unwrap_or_default(),
-        )
-    } else {
-        let html = fetch_text(website_home, 3, 10).await?;
-        let stable_version = parse_stable_version_meta(&html).ok_or_else(|| {
-            "Update check failed: latest.json unavailable and website meta tag not found"
-                .to_string()
-        })?;
-        log::info!(
-            "Update check: parsed stable version from website meta: {}",
-            stable_version
-        );
-        (stable_version, String::new(), None, String::new())
-    };
-
-    let remote_ver = final_version.trim_start_matches('v');
-    let has_update = is_newer(current, remote_ver);
-
+    let release = fetch_official_release(website_home, website_latest).await?;
+    let download_url = release
+        .download_url_for(std::env::consts::OS)
+        .map(str::to_owned);
     Ok(UpdateCheckResult {
-        has_update,
-        latest_version: final_version,
+        has_update: is_newer(current, &release.tag_name),
+        latest_version: normalize_version_tag(&release.tag_name),
         current_version: normalize_version_tag(current),
-        release_notes: final_notes,
+        release_notes: release.body.unwrap_or_default(),
         release_url: website_home.to_string(),
-        download_url: final_download,
-        published_at: final_published,
+        download_url,
+        published_at: release.published_at.unwrap_or_default(),
     })
 }
 
-/// Check for updates:
+async fn fetch_official_release(
+    website_home: &str,
+    website_latest: &str,
+) -> Result<WebsiteLatest, String> {
+    match fetch_json::<WebsiteLatest>(website_latest, 3, 10).await {
+        Ok(release)
+            if !release.prerelease
+                && is_stable_version_tag(&normalize_version_tag(&release.tag_name)) =>
+        {
+            return Ok(release);
+        }
+        Ok(_) => log::warn!("Update check: latest.json has an invalid official tag"),
+        Err(err) => log::warn!("Update check: latest.json failed: {}", err),
+    }
+    let html = fetch_text(website_home, 3, 10).await?;
+    let tag_name = parse_stable_version_meta(&html).ok_or_else(|| {
+        "Update check failed: latest.json unavailable and website meta tag not found".to_string()
+    })?;
+    Ok(WebsiteLatest {
+        tag_name,
+        prerelease: false,
+        body: None,
+        published_at: None,
+        download_url: None,
+        windows_download_url: None,
+    })
+}
+
+/// Check for official updates from any installed build:
 /// 1. Primary: fetch `/software/latest.json`
 /// 2. Fallback: fetch website HTML, parse `<meta name="ditpro-stable-version">`
 pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
@@ -489,13 +458,7 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
     let current = full
         .split_once('+')
         .map_or_else(|| full.clone(), |(base, _)| base.to_string());
-    check_for_update_from_sources_with_beta(
-        &current,
-        WEBSITE_HOME,
-        WEBSITE_LATEST,
-        Some(WEBSITE_LATEST_BETA),
-    )
-    .await
+    check_for_update_from_sources(&current, WEBSITE_HOME, WEBSITE_LATEST).await
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -718,7 +681,8 @@ mod tests {
                     "body":"manifest notes",
                     "html_url":"https://example.com/releases/v1.3.0",
                     "published_at":"2026-03-10T00:00:00Z",
-                    "download_url":"https://example.com/dit-pro.dmg"
+                    "download_url":"https://example.com/dit-pro.dmg",
+                    "windows_download_url":"https://example.com/dit-pro.exe"
                 }"#
                 .to_string(),
             },
@@ -739,7 +703,11 @@ mod tests {
         assert_eq!(result.release_url, home_url);
         assert_eq!(
             result.download_url.as_deref(),
-            Some("https://example.com/dit-pro.dmg")
+            match std::env::consts::OS {
+                "macos" => Some("https://example.com/dit-pro.dmg"),
+                "windows" => Some("https://example.com/dit-pro.exe"),
+                _ => None,
+            }
         );
         assert_eq!(result.published_at, "2026-03-10T00:00:00Z");
 
@@ -798,66 +766,126 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_beta_update_check_prefers_latest_beta_for_beta_builds() {
-        let mut routes = HashMap::new();
-        routes.insert(
-            "/software/latest.json".to_string(),
-            TestResponse {
-                status: "200 OK",
-                content_type: "application/json",
-                body: r#"{
-                    "tag_name":"v1.2.0",
-                    "body":"stable notes",
-                    "html_url":"https://example.com/releases/v1.2.0",
-                    "published_at":"2026-03-10T00:00:00Z",
-                    "download_url":"https://example.com/stable.dmg"
-                }"#
-                .to_string(),
-            },
-        );
-        routes.insert(
-            "/software/latest-beta.json".to_string(),
-            TestResponse {
-                status: "200 OK",
-                content_type: "application/json",
-                body: r#"{
-                    "tag_name":"v1.4.0-beta.9",
-                    "body":"beta notes",
-                    "html_url":"https://example.com/releases/v1.4.0-beta.9",
-                    "published_at":"2026-05-06T00:00:00Z",
-                    "download_url":"https://example.com/beta.dmg"
-                }"#
-                .to_string(),
-            },
-        );
+    async fn test_official_2_0_0_updates_same_version_rc_and_ignores_beta_endpoint() {
+        let official = TestResponse {
+            status: "200 OK",
+            content_type: "application/json",
+            body: r#"{
+                "tag_name":"v2.0.0",
+                "channel":"stable",
+                "prerelease":false,
+                "body":"Official 2.0.0",
+                "download_url":"https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_universal.dmg",
+                "windows_download_url":"https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_x64-setup.exe"
+            }"#
+            .to_string(),
+        };
+        let candidate = TestResponse {
+            status: "200 OK",
+            content_type: "application/json",
+            body: r#"{"tag_name":"v2.1.0-beta.1","body":"Newer beta notes"}"#.to_string(),
+        };
+        let (base_url, request_log, server) = spawn_test_server(HashMap::from([
+            ("/software/latest.json".to_string(), official),
+            ("/software/latest-beta.json".to_string(), candidate),
+        ]))
+        .await;
+        let home_url = format!("{base_url}/");
+        let latest_url = format!("{base_url}/software/latest.json");
+        let result = check_for_update_from_sources("2.0.0-rc.1", &home_url, &latest_url)
+            .await
+            .unwrap();
+        assert!(result.has_update);
+        assert_eq!(result.latest_version, "v2.0.0");
+        assert_eq!(result.current_version, "v2.0.0-rc.1");
+        assert_eq!(result.release_notes, "Official 2.0.0");
+        assert_eq!(result.release_url, home_url);
 
-        let (base_url, request_log, server) = spawn_test_server(routes).await;
-        let home_url = format!("{}/", base_url);
-        let latest_url = format!("{}/software/latest.json", base_url);
-        let latest_beta_url = format!("{}/software/latest-beta.json", base_url);
+        let current = check_for_update_from_sources("2.0.0", &home_url, &latest_url)
+            .await
+            .unwrap();
+        assert!(!current.has_update);
+        assert_eq!(current.latest_version, "v2.0.0");
+        assert_eq!(
+            *request_log.lock().unwrap(),
+            ["/software/latest.json", "/software/latest.json"]
+        );
+        server.abort();
+    }
 
-        let result = check_for_update_from_sources_with_beta(
-            "1.4.0-beta.7",
-            &home_url,
-            &latest_url,
-            Some(&latest_beta_url),
+    #[tokio::test]
+    async fn test_rejects_prerelease_tags_and_uses_the_official_html_fallback() {
+        let candidate = TestResponse {
+            status: "200 OK",
+            content_type: "application/json",
+            body: r#"{"tag_name":"v2.1.0-rc.1","body":"RC notes"}"#.to_string(),
+        };
+        let flagged_candidate = TestResponse {
+            status: "200 OK",
+            content_type: "application/json",
+            body: r#"{"tag_name":"v2.1.0","prerelease":true,"body":"RC notes"}"#.to_string(),
+        };
+        let html = TestResponse {
+            status: "200 OK",
+            content_type: "text/html",
+            body: r#"<meta name="ditpro-stable-version" content="v2.0.0">"#.to_string(),
+        };
+        let invalid_html = TestResponse {
+            status: "200 OK",
+            content_type: "text/html",
+            body: r#"<meta name="ditpro-stable-version" content="v2.1.0-rc.1">"#.to_string(),
+        };
+        let (base_url, request_log, server) = spawn_test_server(HashMap::from([
+            ("/software/latest.json".to_string(), candidate.clone()),
+            ("/flagged.json".to_string(), flagged_candidate),
+            ("/software/latest-beta.json".to_string(), candidate),
+            ("/".to_string(), html),
+            ("/invalid".to_string(), invalid_html),
+        ]))
+        .await;
+        let home_url = format!("{base_url}/");
+        let latest_url = format!("{base_url}/software/latest.json");
+
+        for manifest_url in [&latest_url, &format!("{base_url}/flagged.json")] {
+            let result = check_for_update_from_sources("2.0.0-beta.4", &home_url, manifest_url)
+                .await
+                .unwrap();
+            assert!(result.has_update);
+            assert_eq!(result.latest_version, "v2.0.0");
+            assert_eq!(result.release_url, home_url);
+        }
+        assert!(check_for_update_from_sources(
+            "2.0.0-beta.4",
+            &format!("{base_url}/invalid"),
+            &latest_url
         )
         .await
-        .unwrap();
-
-        assert!(result.has_update);
-        assert_eq!(result.latest_version, "v1.4.0-beta.9");
-        assert_eq!(result.release_notes, "beta notes");
-        assert_eq!(
-            result.download_url.as_deref(),
-            Some("https://example.com/beta.dmg")
-        );
-
+        .is_err());
         let seen = request_log.lock().unwrap().clone();
-        assert!(seen.iter().any(|path| path == "/software/latest-beta.json"));
-        assert!(!seen.iter().any(|path| path == "/software/latest.json"));
-
+        assert!(seen.iter().any(|path| path == "/"));
+        assert!(!seen.iter().any(|path| path == "/software/latest-beta.json"));
         server.abort();
+    }
+
+    #[test]
+    fn test_manifest_download_urls_are_platform_specific() {
+        let manifest: WebsiteLatest = serde_json::from_str(
+            r#"{
+                "tag_name":"v2.0.0",
+                "download_url":"https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_universal.dmg",
+                "windows_download_url":"https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_x64-setup.exe"
+            }"#,
+        )
+        .unwrap();
+        assert!(manifest
+            .download_url_for("macos")
+            .unwrap()
+            .ends_with(".dmg"));
+        assert!(manifest
+            .download_url_for("windows")
+            .unwrap()
+            .ends_with(".exe"));
+        assert_eq!(manifest.download_url_for("linux"), None);
     }
 
     #[test]

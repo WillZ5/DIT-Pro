@@ -16,16 +16,11 @@ fn main() {
     println!("cargo:rustc-env=DIT_BUILD_TIME={}", date);
 
     // ── Pre-release tag ────────────────────────────────────────────
-    // Override via env: DIT_PRE_RELEASE=rc.1 cargo tauri build
-    // Set to empty string for stable release: DIT_PRE_RELEASE= cargo tauri build
-    let package_version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
-    let default_pre = if package_version.contains('-') {
-        ""
-    } else {
-        "rc.1"
-    };
-    let pre = std::env::var("DIT_PRE_RELEASE").unwrap_or_else(|_| default_pre.to_string());
-    if !pre.is_empty() {
+    // Official builds have no suffix. Use DIT_PRE_RELEASE=rc.1 for a candidate.
+    if let Some(pre) = std::env::var("DIT_PRE_RELEASE")
+        .ok()
+        .filter(|pre| !pre.is_empty())
+    {
         println!("cargo:rustc-env=DIT_PRE_RELEASE={}", pre);
     }
 
@@ -34,5 +29,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=DIT_PRE_RELEASE");
 
     // ── Tauri build ───────────────────────────────────────────────
-    tauri_build::build()
+    #[cfg(feature = "desktop")]
+    tauri_build::build();
 }

@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
-import { safeInvoke, isTauri } from "../../utils/tauriCompat";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { safeInvoke, isTauri, IS_NAS } from "../../utils/tauriCompat";
 import { useI18n, type TranslationKeys } from "../../i18n";
 import { pathBasename } from "../../utils/pathDisplay";
-import type { CommandResult, DayReport, JobReport, AppSettings } from "../../types";
+import type { CommandResult, DayReport, JobReport, AppSettings, ReportSettings } from "../../types";
+import { downloadedFileName, type NasDownload } from "../downloadNasFile";
 
 /** Translate backend status string to localized display text */
 function translateStatus(status: string, t: TranslationKeys): string {
@@ -29,6 +30,9 @@ function formatBytes(bytes: number): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
+type ReportTarget = { date: string } | { jobId: string };
+type ReportFormat = "html" | "txt";
+
 export function ReportView() {
   const { t } = useI18n();
   const [dates, setDates] = useState<string[]>([]);
@@ -36,6 +40,12 @@ export function ReportView() {
   const [dayReport, setDayReport] = useState<DayReport | null>(null);
   const [jobReport, setJobReport] = useState<JobReport | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [formatChoice, setFormatChoice] = useState<{ target: ReportTarget; settings: ReportSettings } | null>(null);
+  const formatDialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (formatChoice) formatDialog.current?.showModal();
+  }, [formatChoice]);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
@@ -107,52 +117,38 @@ export function ReportView() {
     });
   };
 
-  const chooseExportPath = async (defaultName: string): Promise<string | null> => {
-    if (isTauri()) {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const path = await save({
-        title: t.reports.chooseLocation,
-        defaultPath: defaultName,
-        filters: [
-          { name: "HTML", extensions: ["html"] },
-          { name: "Text", extensions: ["txt"] },
-        ],
-      });
-      return path || null;
-    }
-    // Browser demo: return a mock path
-    return `/tmp/${defaultName}`;
-  };
-
-  const handleExportDay = async () => {
-    if (!selectedDate) return;
+  const writeReport = async (target: ReportTarget, settings: ReportSettings, format: ReportFormat) => {
     setExporting(true);
-    setError(null);
     try {
-      // Load settings to check export preferences
-      const settingsResult = await safeInvoke<CommandResult<AppSettings>>("get_settings");
-      const reportSettings = settingsResult.success ? settingsResult.data?.report : null;
-
-      let outputPath = reportSettings?.defaultExportPath || "";
-      const format = reportSettings?.exportFormat || "html";
-
-      if (!outputPath || reportSettings?.askPathEachTime) {
-        const chosen = await chooseExportPath(`dit-day-report-${selectedDate}.${format}`);
-        if (!chosen) { setExporting(false); return; }
-        outputPath = chosen;
+      const day = "date" in target;
+      const filename = day ? `dit-day-report-${target.date}.${format}` : `dit-job-report-${target.jobId}.${format}`;
+      const folder = settings.defaultExportPath;
+      let outputPath = filename;
+      if (isTauri()) {
+        if (folder) {
+          const { join } = await import("@tauri-apps/api/path");
+          outputPath = await join(folder, filename);
+        }
+        if (!folder || settings.askPathEachTime) {
+          const { save } = await import("@tauri-apps/plugin-dialog");
+          const chosen = await save({
+            title: t.reports.chooseLocation,
+            defaultPath: outputPath,
+            filters: [{ name: format.toUpperCase(), extensions: [format] }],
+          });
+          if (!chosen) return;
+          outputPath = chosen;
+        }
+      } else if (!IS_NAS) {
+        outputPath = `${(folder || "/tmp").replace(/\/+$/, "")}/${filename}`;
       }
-
-      const result = await safeInvoke<CommandResult<string>>("export_day_report", {
-        date: selectedDate,
-        format,
-        outputPath,
+      const command = day ? "export_day_report" : "export_job_report";
+      const result = await safeInvoke<CommandResult<string | NasDownload>>(command, {
+        ...target, format, ...(IS_NAS ? {} : { outputPath }),
       });
-      if (result.success && result.data) {
-        setError(null);
-        setSuccessMsg(`${t.reports.reportSavedTo} ${result.data}`);
-      } else {
-        setError(result.error || "Export failed");
-      }
+      if (!result.success || !result.data) throw new Error(result.error || t.reports.exportFailed);
+      const name = downloadedFileName(result.data);
+      setSuccessMsg(`${IS_NAS ? t.common.downloadStarted : t.reports.reportSavedTo} ${name}`);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -160,31 +156,18 @@ export function ReportView() {
     }
   };
 
-  const handleExportJob = async (jobId: string) => {
+  const exportReport = async (target: ReportTarget) => {
     setExporting(true);
     setError(null);
+    setSuccessMsg(null);
     try {
-      const settingsResult = await safeInvoke<CommandResult<AppSettings>>("get_settings");
-      const reportSettings = settingsResult.success ? settingsResult.data?.report : null;
-
-      let outputPath = reportSettings?.defaultExportPath || "";
-      const format = reportSettings?.exportFormat || "html";
-
-      if (!outputPath || reportSettings?.askPathEachTime) {
-        const chosen = await chooseExportPath(`dit-job-report-${jobId.slice(0, 8)}.${format}`);
-        if (!chosen) { setExporting(false); return; }
-        outputPath = chosen;
-      }
-
-      const result = await safeInvoke<CommandResult<string>>("export_job_report", {
-        jobId,
-        format,
-        outputPath,
-      });
-      if (result.success && result.data) {
-        setSuccessMsg(`${t.reports.reportSavedTo} ${result.data}`);
+      const result = await safeInvoke<CommandResult<AppSettings>>("get_settings");
+      if (!result.success || !result.data) throw new Error(result.error || t.reports.exportFailed);
+      const settings = result.data.report;
+      if (settings.askFormatEachTime) {
+        setFormatChoice({ target, settings });
       } else {
-        setError(result.error || "Export failed");
+        await writeReport(target, settings, settings.exportFormat === "txt" ? "txt" : "html");
       }
     } catch (err) {
       setError(String(err));
@@ -215,8 +198,8 @@ export function ReportView() {
         <div className="empty-state">
           <div className="empty-icon-svg">
             <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
-              <rect x="10" y="6" width="28" height="36" rx="3" stroke="#333" strokeWidth="2" />
-              <path d="M16 16h16M16 22h16M16 28h10" stroke="#333" strokeWidth="2" strokeLinecap="round" />
+              <rect x="10" y="6" width="28" height="36" rx="3" stroke="currentColor" strokeWidth="2" />
+              <path d="M16 16h16M16 22h16M16 28h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
           </div>
           <h3>{t.reports.noReports}</h3>
@@ -233,6 +216,7 @@ export function ReportView() {
         <div className="settings-actions">
           <select
             className="settings-select"
+            aria-label={t.rushesLog.selectDate}
             value={selectedDate || ""}
             onChange={(e) => setSelectedDate(e.target.value)}
           >
@@ -244,7 +228,7 @@ export function ReportView() {
           </select>
           <button
             className="btn-primary"
-            onClick={handleExportDay}
+            onClick={() => selectedDate && exportReport({ date: selectedDate })}
             disabled={exporting || !selectedDate}
           >
             {exporting ? t.reports.exporting : t.reports.exportReport}
@@ -252,15 +236,41 @@ export function ReportView() {
         </div>
       </div>
 
+      {formatChoice && (
+        <dialog
+          ref={formatDialog}
+          className="dialog dialog--sm"
+          aria-labelledby="export-format-title"
+          onCancel={() => setFormatChoice(null)}
+        >
+          <div className="dialog-header"><h3 id="export-format-title">{t.reports.chooseFormat}</h3></div>
+          <div className="dialog-footer">
+            <button className="btn-secondary" onClick={() => setFormatChoice(null)}>{t.common.cancel}</button>
+            {(["html", "txt"] as const).map((format) => (
+              <button
+                key={format}
+                className={format === formatChoice.settings.exportFormat ? "btn-primary" : "btn-secondary"}
+                onClick={() => {
+                  setFormatChoice(null);
+                  void writeReport(formatChoice.target, formatChoice.settings, format);
+                }}
+              >
+                {format.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </dialog>
+      )}
+
       {error && (
-        <div className="error-banner">
+        <div className="error-banner" role="alert">
           <span>{error}</span>
           <button onClick={() => setError(null)}>{t.common.dismiss}</button>
         </div>
       )}
 
       {successMsg && (
-        <div className="success-banner">
+        <div className="success-banner" role="status">
           <span>{successMsg}</span>
           <button onClick={() => setSuccessMsg(null)}>{t.common.dismiss}</button>
         </div>
@@ -343,7 +353,7 @@ export function ReportView() {
                         </button>
                         <button
                           className="btn-small"
-                          onClick={() => handleExportJob(job.jobId)}
+                          onClick={() => exportReport({ jobId: job.jobId })}
                           disabled={exporting}
                         >
                           {t.common.export}

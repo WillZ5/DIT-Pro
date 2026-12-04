@@ -2,8 +2,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ErrorBoundary } from './ErrorBoundary'
 import { I18nProvider } from './i18n'
+import { NasWorkspace } from './components/NasDirectoryPicker'
 import './index.css'
 import App from './App.tsx'
+import './desktop-preview.css'
 
 const root = document.getElementById('root');
 if (root) {
@@ -11,7 +13,7 @@ if (root) {
     <StrictMode>
       <ErrorBoundary>
         <I18nProvider>
-          <App />
+          <NasWorkspace><App /></NasWorkspace>
         </I18nProvider>
       </ErrorBoundary>
     </StrictMode>,

@@ -34,8 +34,8 @@ export class ErrorBoundary extends Component<Props, State> {
             alignItems: "center",
             justifyContent: "center",
             height: "100vh",
-            background: "#09090b",
-            color: "#e0e0e0",
+            background: "#0c0d10",
+            color: "#eef0f4",
             fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif",
             padding: "2rem",
             textAlign: "center",
@@ -45,19 +45,20 @@ export class ErrorBoundary extends Component<Props, State> {
           <h1 style={{ fontSize: "1.25rem", marginBottom: "0.5rem" }}>
             DIT Pro — Render Error
           </h1>
-          <p style={{ color: "#a1a1aa", marginBottom: "1rem", maxWidth: "480px" }}>
+          <p style={{ color: "#9da3b0", marginBottom: "1rem", maxWidth: "480px" }}>
             {this.state.error?.message || "An unexpected error occurred."}
           </p>
           <button
             onClick={() => window.location.reload()}
             style={{
               padding: "8px 20px",
-              background: "#3b82f6",
-              color: "#fff",
+              background: "#a8c7fa",
+              color: "#0a192f",
               border: "none",
-              borderRadius: "6px",
+              borderRadius: "999px",
               cursor: "pointer",
               fontSize: "0.875rem",
+              fontWeight: 600,
             }}
           >
             Reload

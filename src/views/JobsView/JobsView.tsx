@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { safeInvoke, isTauri } from "../../utils/tauriCompat";
+import { safeInvoke, isTauri, IS_NAS, pickNasPath } from "../../utils/tauriCompat";
 import { setActiveJobCount } from "../../state/activeJobCount";
 import { useI18n, type TranslationKeys } from "../../i18n";
 import { playChime, DEFAULT_SOUND_SETTINGS, type SoundSettings } from "../../utils/audioChimes";
 import { sendDitNotification, DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from "../../utils/notifications";
 import { isPathWithinMount, pathBasename, pathTail } from "../../utils/pathDisplay";
+import "./JobsView.css";
 import type {
   AppSettings,
   CommandResult,
@@ -52,7 +53,7 @@ function formatSpeed(bytesPerSec: number): string {
 }
 
 function formatDuration(secs: number): string {
-  if (secs === undefined || secs === null || secs < 0) return "0s";
+  if (!Number.isFinite(secs) || secs <= 0) return "0s";
   if (secs > 0 && secs < 1) return "< 1s";
   const totalSecs = Math.max(1, Math.round(secs));
   if (totalSecs < 60) return `${totalSecs}s`;
@@ -86,17 +87,17 @@ function isTerminablePhase(phase: OffloadPhase): boolean {
 function usePhaseInfo(): Record<OffloadPhase, { label: string; color: string }> {
   const { t } = useI18n();
   return {
-    PreFlight: { label: t.jobs.phasePreFlight, color: "#ff9800" },
-    SourceVerify: { label: t.jobs.phaseSourceVerify, color: "#9c27b0" },
-    Copying: { label: t.jobs.phaseCopying, color: "#2196f3" },
-    Cascading: { label: t.jobs.phaseCascading, color: "#ff5722" },
-    Verifying: { label: t.jobs.phaseVerifying, color: "#00bcd4" },
-    Transcoding: { label: "Transcoding", color: "#e91e63" },
-    CloudSync: { label: "Syncing", color: "#0ea5e9" },
-    Sealing: { label: t.jobs.phaseSealing, color: "#3f51b5" },
-    Complete: { label: t.jobs.phaseComplete, color: "#4caf50" },
-    Failed: { label: t.jobs.phaseFailed, color: "#f44336" },
-    Terminated: { label: t.jobs.statusTerminated, color: "#dc2626" },
+    PreFlight: { label: t.jobs.phasePreFlight, color: "#f0c987" },
+    SourceVerify: { label: t.jobs.phaseSourceVerify, color: "#c58af9" },
+    Copying: { label: t.jobs.phaseCopying, color: "#a8c7fa" },
+    Cascading: { label: t.jobs.phaseCascading, color: "#f4b183" },
+    Verifying: { label: t.jobs.phaseVerifying, color: "#7dd3c8" },
+    Transcoding: { label: t.jobs.phaseTranscoding, color: "#c58af9" },
+    CloudSync: { label: t.jobs.phaseCloudSync, color: "#8ab4f8" },
+    Sealing: { label: t.jobs.phaseSealing, color: "#a8c7fa" },
+    Complete: { label: t.jobs.phaseComplete, color: "#81c995" },
+    Failed: { label: t.jobs.phaseFailed, color: "#f28b82" },
+    Terminated: { label: t.jobs.statusTerminated, color: "#9da3b0" },
   };
 }
 
@@ -127,7 +128,42 @@ interface ActiveOffload {
   failedFiles: number;
   sourceReleased: boolean;
   sourceReleasedPath: string;
+  nasEta?: number | null;
+  nasFileProgress?: { copiedBytes: number; totalBytes: number };
+  nasDestinations?: NasDestination[];
+  sourcePath?: string;
 }
+
+interface NasDestination {
+  path: string;
+  archive: string;
+  state: string;
+}
+
+interface WorkspaceJob extends JobInfo {
+  nasProgress?: {
+    phase: string;
+    file?: string | null;
+    fileBytes?: number;
+    fileTotal?: number;
+    bytesPerSecond?: number | null;
+    etaSeconds?: number | null;
+  };
+  nasDestinations?: NasDestination[];
+  sourceAvailable?: boolean;
+  nasError?: string;
+}
+
+const NAS_PHASES: Record<string, OffloadPhase> = {
+  preflight: "PreFlight",
+  checking: "PreFlight",
+  resuming: "PreFlight",
+  sourceverify: "SourceVerify",
+  copying: "Copying",
+  verifying: "Verifying",
+  sealing: "Sealing",
+  complete: "Sealing",
+};
 
 interface SpaceIssueInfo {
   path: string;
@@ -139,6 +175,26 @@ interface SpaceIssueInfo {
 interface SourceSizeInfo {
   totalFiles: number;
   totalBytes: number;
+}
+
+type QueueFilter = "all" | "running" | "attention" | "completed";
+
+function matchesLiveFilter(job: ActiveOffload, filter: QueueFilter): boolean {
+  switch (filter) {
+    case "all": return true;
+    case "running": return isTerminablePhase(job.phase) && !job.isPaused;
+    case "attention": return job.phase === "Failed" || job.isPaused;
+    case "completed": return job.phase === "Complete";
+  }
+}
+
+function matchesHistoryFilter(job: JobInfo, filter: QueueFilter): boolean {
+  switch (filter) {
+    case "all": return true;
+    case "running": return false;
+    case "attention": return job.failedTasks > 0 || ["failed", "error", "conflict", "completed_with_errors", "paused", "pending", "copying", "verifying"].includes(job.status);
+    case "completed": return job.status === "completed";
+  }
 }
 
 function createActiveOffload(jobId: string, name: string): ActiveOffload {
@@ -171,6 +227,41 @@ function createActiveOffload(jobId: string, name: string): ActiveOffload {
   };
 }
 
+function nasOffload(job: WorkspaceJob): ActiveOffload {
+  const progress = job.nasProgress;
+  return {
+    ...createActiveOffload(job.id, job.name),
+    phase: NAS_PHASES[(progress?.phase || job.status).toLowerCase()] || "PreFlight",
+    phaseMessage: "",
+    currentFile: progress?.file || "",
+    completedFiles: job.completedTasks,
+    totalFiles: job.totalTasks,
+    completedBytes: job.copiedBytes,
+    totalBytes: job.totalBytes,
+    currentSpeed: progress?.bytesPerSecond || 0,
+    nasEta: progress?.etaSeconds ?? null,
+    nasFileProgress: progress?.file && progress.fileTotal && progress.fileBytes !== undefined
+      ? { copiedBytes: Math.min(progress.fileBytes, progress.fileTotal), totalBytes: progress.fileTotal }
+      : undefined,
+    nasDestinations: job.nasDestinations,
+    sourcePath: job.sourcePath,
+  };
+}
+
+function NasDestinations({ destinations }: { destinations?: NasDestination[] }) {
+  const { t } = useI18n();
+  if (!destinations?.length) return null;
+  return destinations.map((destination) => (
+    <div className="job-detail-item" key={destination.archive}>
+      <span className="job-detail-label">{t.jobs.destinations}</span>
+      <span className="job-detail-value job-detail-file" title={destination.archive}>
+        {destination.archive}
+      </span>
+      <span className="job-detail-label">{translateStatus(destination.state, t)}</span>
+    </div>
+  ));
+}
+
 // ─── Conflict Resolution Dialog ─────────────────────────────────────────
 
 // ─── Space Check Dialog ──────────────────────────────────────────────────
@@ -187,11 +278,11 @@ function SpaceCheckDialog({ issues, onClose, onProceedAnyway }: SpaceCheckDialog
     <div className="dialog-overlay" onClick={onClose}>
       <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
         <div className="dialog-header">
-          <h3 style={{ color: "#ef4444" }}>{t.jobs.spaceCheckTitle}</h3>
+          <h3 style={{ color: "var(--color-danger)" }}>{t.jobs.spaceCheckTitle}</h3>
           <button className="dialog-close" onClick={onClose}>&times;</button>
         </div>
         <div className="dialog-body">
-          <p style={{ marginBottom: 16, color: "#a1a1aa" }}>{t.jobs.spaceCheckDesc}</p>
+          <p style={{ marginBottom: 16, color: "var(--color-muted)" }}>{t.jobs.spaceCheckDesc}</p>
           <table className="conflict-table" style={{ width: "100%" }}>
             <thead>
               <tr>
@@ -205,14 +296,14 @@ function SpaceCheckDialog({ issues, onClose, onProceedAnyway }: SpaceCheckDialog
               {issues.map((issue, i) => (
                 <tr key={i}>
                   <td style={{ fontSize: 13, wordBreak: "break-all" }}>{issue.path}</td>
-                  <td style={{ textAlign: "right", color: "#f59e0b" }}>{formatBytes(issue.availableBytes)}</td>
+                  <td style={{ textAlign: "right", color: "var(--color-warning)" }}>{formatBytes(issue.availableBytes)}</td>
                   <td style={{ textAlign: "right" }}>{formatBytes(issue.requiredBytes)}</td>
-                  <td style={{ textAlign: "right", color: "#ef4444", fontWeight: 600 }}>-{formatBytes(issue.deficitBytes)}</td>
+                  <td style={{ textAlign: "right", color: "var(--color-danger)", fontWeight: 600 }}>-{formatBytes(issue.deficitBytes)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p style={{ marginTop: 16, fontSize: 12, color: "#f59e0b" }}>{t.jobs.spaceCheckWarning}</p>
+          <p style={{ marginTop: 16, fontSize: 12, color: "var(--color-warning)" }}>{t.jobs.spaceCheckWarning}</p>
         </div>
         <div className="dialog-footer" style={{ justifyContent: "flex-end", gap: 8 }}>
           <button className="btn-secondary" onClick={onProceedAnyway}>{t.jobs.spaceCheckProceedAnyway}</button>
@@ -396,6 +487,8 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
   const [destPaths, setDestPaths] = useState<string[]>([]);
   const [presets, setPresets] = useState<WorkflowPreset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [defaultsState, setDefaultsState] = useState<"loading" | "ready" | "fallback">("loading");
+  const defaultsReady = defaultsState !== "loading";
 
   // Speed priority auto-sort
   const [speedPriority, setSpeedPriority] = useState(false);
@@ -416,27 +509,35 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
 
   // Load presets + default settings
   useEffect(() => {
+    let current = true;
     safeInvoke<CommandResult<WorkflowPreset[]>>("list_presets").then((result) => {
-      if (result.success && result.data) {
+      if (current && result.success && result.data) {
         setPresets(result.data);
       }
-    });
+    }).catch((err) => console.error("Failed to load workflow presets", err));
     // Load default offload options from settings
     safeInvoke<CommandResult<AppSettings>>("get_settings").then((result) => {
-      if (result.success && result.data) {
-        if (result.data.offload.hashAlgorithms?.length) {
-          setHashAlgorithms(result.data.offload.hashAlgorithms);
-        }
-        setSourceVerify(result.data.offload.sourceVerify);
-        setPostVerify(result.data.offload.postVerify);
-        setGenerateMhl(result.data.offload.generateMhl);
-        setCascade(result.data.offload.cascade);
+      if (!current) return;
+      const options = result.data?.offload;
+      if (!result.success || !options) {
+        setDefaultsState("fallback");
+        return;
       }
-    });
+      if (options.hashAlgorithms?.length) setHashAlgorithms(options.hashAlgorithms);
+      setSourceVerify(options.sourceVerify ?? true);
+      setPostVerify(options.postVerify ?? true);
+      setGenerateMhl(options.generateMhl ?? true);
+      setCascade(options.cascade ?? false);
+      setDefaultsState("ready");
+    }).catch(() => { if (current) setDefaultsState("fallback"); });
+    return () => { current = false; };
   }, []);
 
   const handleSelectSource = async () => {
-    if (isTauri()) {
+    if (IS_NAS) {
+      const path = await pickNasPath("source", { title: t.jobs.sourceCard });
+      if (path) setSourcePath(path);
+    } else if (isTauri()) {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const path = await open({ directory: true, title: t.jobs.sourceCard });
       if (path) setSourcePath(path as string);
@@ -446,7 +547,10 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
   };
 
   const handleAddDest = async () => {
-    if (isTauri()) {
+    if (IS_NAS) {
+      const path = await pickNasPath("destination", { title: t.jobs.destinations });
+      if (path) setDestPaths((current) => current.includes(path) ? current : [...current, path]);
+    } else if (isTauri()) {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const path = await open({ directory: true, title: t.jobs.destinations });
       if (path && !destPaths.includes(path as string)) {
@@ -478,42 +582,37 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
     });
   };
 
-  // Benchmark and sort: measure actual write speed for each destination
-  const benchmarkAndSort = useCallback(async (paths: string[]) => {
-    if (paths.length < 2) return paths;
-    setBenchmarking(true);
-    const speeds: Record<string, number> = { ...benchmarkSpeeds };
-    try {
-      for (const p of paths) {
-        if (speeds[p] !== undefined) continue; // use cached result
-        const result = await safeInvoke<CommandResult<number>>("benchmark_dest_speed", { path: p });
-        if (result.success && result.data) {
-          speeds[p] = result.data;
-        } else {
-          speeds[p] = 0;
-        }
-      }
-      setBenchmarkSpeeds(speeds);
-      const sorted = [...paths].sort((a, b) => (speeds[b] ?? 0) - (speeds[a] ?? 0));
-      return sorted;
-    } catch {
-      return paths;
-    } finally {
-      setBenchmarking(false);
-    }
-  }, [benchmarkSpeeds]);
-
-  // Auto-sort when speedPriority toggled on
+  // Discard a pending sort if the operator changes the selection while
+  // benchmarking. Only the current destination list may be sent to the worker.
+  const speedCache = useRef<Record<string, number>>({});
   useEffect(() => {
-    if (speedPriority && destPaths.length >= 2) {
-      benchmarkAndSort(destPaths).then((sorted) => {
-        if (JSON.stringify(sorted) !== JSON.stringify(destPaths)) {
-          setDestPaths(sorted);
-        }
-      });
+    if (!speedPriority || !cascade || destPaths.length < 2) {
+      setBenchmarking(false);
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [speedPriority]); // only trigger on toggle, not on every destPaths change
+    let cancelled = false;
+    const sortBySpeed = async () => {
+      setBenchmarking(true);
+      try {
+        for (const path of destPaths) {
+          if (speedCache.current[path] !== undefined) continue;
+          const result = await safeInvoke<CommandResult<number>>("benchmark_dest_speed", { path });
+          if (cancelled) return;
+          speedCache.current[path] = result.success && result.data ? result.data : 0;
+        }
+        const speeds = { ...speedCache.current };
+        setBenchmarkSpeeds(speeds);
+        const sorted = [...destPaths].sort((a, b) => speeds[b] - speeds[a]);
+        if (sorted.some((path, i) => path !== destPaths[i])) setDestPaths(sorted);
+      } catch {
+        // Keep the operator's order when the benchmark is unavailable.
+      } finally {
+        if (!cancelled) setBenchmarking(false);
+      }
+    };
+    void sortBySpeed();
+    return () => { cancelled = true; };
+  }, [cascade, speedPriority, destPaths]);
 
   const handleApplyPreset = async (presetId: string) => {
     const preset = presets.find((p) => p.id === presetId);
@@ -572,19 +671,19 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
     setSelectedPresetId(null);
   };
 
-  const canStart = sourcePath !== "" && destPaths.length > 0;
+  const canStart = defaultsReady && sourcePath !== "" && destPaths.length > 0 && !benchmarking;
 
   const handleStart = () => {
     onStart({
       name,
       sourcePath,
       destPaths,
-      hashAlgorithms,
-      sourceVerify,
-      postVerify,
-      generateMhl,
-      cascade,
-      generateProxies,
+      hashAlgorithms: IS_NAS ? ["XXH64", "SHA256"] : hashAlgorithms,
+      sourceVerify: IS_NAS || sourceVerify,
+      postVerify: IS_NAS || postVerify,
+      generateMhl: IS_NAS || generateMhl,
+      cascade: !IS_NAS && cascade,
+      generateProxies: !IS_NAS && generateProxies,
       proxyConfig: {
         format: proxyFormat,
         width: proxyWidth,
@@ -596,10 +695,10 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
 
   return (
     <div className="dialog-overlay" onClick={onCancel}>
-      <div className="dialog" onClick={(e) => e.stopPropagation()}>
+      <div className="dialog offload-setup" role="dialog" aria-modal="true" aria-labelledby="offload-setup-title" onClick={(e) => e.stopPropagation()}>
         <div className="dialog-header">
-          <h3>{t.jobs.dialogTitle}</h3>
-          <button className="dialog-close" onClick={onCancel}>
+          <h3 id="offload-setup-title">{t.jobs.dialogTitle}</h3>
+          <button className="dialog-close" aria-label={t.common.close} onClick={onCancel}>
             &times;
           </button>
         </div>
@@ -607,9 +706,10 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
         <div className="dialog-body">
           {/* Job Name */}
           <div className="form-group">
-            <label>{t.jobs.jobName}</label>
+            <label htmlFor="offload-job-name">{t.jobs.jobName}</label>
             <input
               type="text"
+              id="offload-job-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t.jobs.jobNamePlaceholder}
@@ -618,10 +718,11 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
 
           {/* Source */}
           <div className="form-group">
-            <label>{t.jobs.sourceCard}</label>
+            <label htmlFor="offload-source">{t.jobs.sourceCard}</label>
             <div className="path-selector">
               <input
                 type="text"
+                id="offload-source"
                 value={sourcePath}
                 readOnly
                 placeholder={t.jobs.sourcePlaceholder}
@@ -646,21 +747,21 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
                   <div className="dest-reorder-btns">
                     <button
                       className="btn-reorder"
-                      disabled={i === 0 || speedPriority}
+                      disabled={i === 0 || (cascade && speedPriority)}
                       onClick={() => handleMoveDest(i, "up")}
                       title="Move up"
                     >&#9650;</button>
                     <button
                       className="btn-reorder"
-                      disabled={i === destPaths.length - 1 || speedPriority}
+                      disabled={i === destPaths.length - 1 || (cascade && speedPriority)}
                       onClick={() => handleMoveDest(i, "down")}
                       title="Move down"
                     >&#9660;</button>
                   </div>
                   <span className="dest-index">{i === 0 && cascade ? t.jobs.primary : `${t.jobs.dest} ${i + 1}`}</span>
                   <span className="dest-path" title={path}>{path}</span>
-                  {benchmarkSpeeds[path] !== undefined && (
-                    <span className="dest-speed" style={{ fontSize: 11, color: "#a1a1aa", marginLeft: 4 }}>
+                  {benchmarkSpeeds[path] > 0 && (
+                    <span className="dest-speed" style={{ fontSize: 11, color: "var(--color-muted)", marginLeft: 4 }}>
                       {formatSpeed(benchmarkSpeeds[path])}
                     </span>
                   )}
@@ -678,7 +779,7 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
               </button>
             </div>
             {benchmarking && (
-              <p className="speed-priority-hint" style={{ color: "#f59e0b" }}>{t.jobs.speedPriorityBenchmarking}</p>
+              <p className="speed-priority-hint">{t.jobs.speedPriorityBenchmarking}</p>
             )}
             {speedPriority && cascade && !benchmarking && (
               <p className="speed-priority-hint">{t.jobs.speedPriorityHint}</p>
@@ -696,9 +797,14 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
           </div>
 
           {/* Preset selector */}
+          {defaultsState === "fallback" && (
+            <p className="preset-unavailable-notice" role="status">{t.jobs.defaultsFallback}</p>
+          )}
           <div className="form-group">
-            <label>{t.jobs.workflowPreset}</label>
+            <label htmlFor="offload-preset">{t.jobs.workflowPreset}</label>
             <select
+              id="offload-preset"
+              disabled={!defaultsReady}
               value={selectedPresetId || ""}
               onChange={(e) =>
                 e.target.value
@@ -716,13 +822,15 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
           </div>
 
           {/* Options Grid */}
+          {IS_NAS && <p className="preset-unavailable-notice" role="status">{t.common.nasManagedOptions}</p>}
           <div className="form-group">
             <label>{t.jobs.options}</label>
             <div className="options-grid">
               <label className="checkbox-label">
                 <input
                   type="checkbox"
-                  checked={sourceVerify}
+                  checked={IS_NAS || sourceVerify}
+                  disabled={IS_NAS || !defaultsReady}
                   onChange={(e) => {
                     setSourceVerify(e.target.checked);
                     setSelectedPresetId(null);
@@ -733,7 +841,8 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
               <label className="checkbox-label">
                 <input
                   type="checkbox"
-                  checked={postVerify}
+                  checked={IS_NAS || postVerify}
+                  disabled={IS_NAS || !defaultsReady}
                   onChange={(e) => {
                     setPostVerify(e.target.checked);
                     setSelectedPresetId(null);
@@ -744,7 +853,8 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
               <label className="checkbox-label">
                 <input
                   type="checkbox"
-                  checked={generateMhl}
+                  checked={IS_NAS || generateMhl}
+                  disabled={IS_NAS || !defaultsReady}
                   onChange={(e) => {
                     setGenerateMhl(e.target.checked);
                     setSelectedPresetId(null);
@@ -755,7 +865,8 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
               <label className="checkbox-label">
                 <input
                   type="checkbox"
-                  checked={cascade}
+                  checked={!IS_NAS && cascade}
+                  disabled={IS_NAS || !defaultsReady}
                   onChange={(e) => {
                     setCascade(e.target.checked);
                     setSelectedPresetId(null);
@@ -763,7 +874,7 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
                 />
                 {t.jobs.cascadeCopy}
               </label>
-              {cascade && (
+              {!IS_NAS && cascade && (
                 <label className="checkbox-label speed-priority-label">
                   <input
                     type="checkbox"
@@ -781,7 +892,8 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
             <label className="checkbox-label">
               <input
                 type="checkbox"
-                checked={generateProxies}
+                checked={!IS_NAS && generateProxies}
+                disabled={IS_NAS}
                 onChange={(e) => {
                   setGenerateProxies(e.target.checked);
                   setSelectedPresetId(null);
@@ -789,7 +901,7 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
               />
               {t.jobs.generateProxies}
             </label>
-            {generateProxies && (
+            {!IS_NAS && generateProxies && (
               <div className="proxy-settings-grid">
                 <div className="proxy-setting-item">
                   <label>{t.jobs.proxyFormat}</label>
@@ -837,7 +949,8 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
                 <label key={algo} className="checkbox-label">
                   <input
                     type="checkbox"
-                    checked={hashAlgorithms.includes(algo)}
+                    checked={IS_NAS ? ["XXH64", "SHA256"].includes(algo) : hashAlgorithms.includes(algo)}
+                    disabled={IS_NAS || !defaultsReady}
                     onChange={() => toggleAlgorithm(algo)}
                   />
                   {algo}
@@ -847,15 +960,12 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
           </div>
 
           {/* Cascade info */}
-          {cascade && destPaths.length >= 2 && (
-            <div
-              className="info-banner"
-              dangerouslySetInnerHTML={{
-                __html: t.jobs.cascadeInfo
-                  .replace("{dest}", pathBasename(destPaths[0] || ""))
-                  .replace("{count}", String(destPaths.length - 1)),
-              }}
-            />
+          {!IS_NAS && cascade && destPaths.length >= 2 && (
+            <div className="info-banner">
+              {t.jobs.cascadeInfo.split("{dest}")[0]}
+              <strong>{pathBasename(destPaths[0])}</strong>
+              {t.jobs.cascadeInfo.split("{dest}")[1].replace("{count}", String(destPaths.length - 1))}
+            </div>
           )}
         </div>
 
@@ -868,7 +978,7 @@ function NewOffloadDialog({ onStart, onCancel, initialSourcePath }: NewOffloadDi
             onClick={handleStart}
             disabled={!canStart}
           >
-            {t.jobs.startOffload}
+            {defaultsReady ? t.jobs.startOffload : t.common.loading}
           </button>
         </div>
       </div>
@@ -887,7 +997,9 @@ export function JobsView() {
   const tRef = useRef(t);
   useEffect(() => { tRef.current = t; }, [t]);
 
-  const [jobs, setJobs] = useState<JobInfo[]>([]);
+  const [jobs, setJobs] = useState<WorkspaceJob[]>([]);
+  const [jobsLoaded, setJobsLoaded] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
   const [activeOffloads, setActiveOffloads] = useState<
     Map<string, ActiveOffload>
   >(new Map());
@@ -897,6 +1009,7 @@ export function JobsView() {
   const [quickCopySource, setQuickCopySource] = useState<string | undefined>();
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>("all");
   const [showTerminateConfirm, setShowTerminateConfirm] = useState(false);
   const [terminateTarget, setTerminateTarget] = useState<string | string[] | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -917,6 +1030,8 @@ export function JobsView() {
   // Sound + notification settings refs (loaded once, used in event handler without re-subscribe)
   const soundSettingsRef = useRef<SoundSettings>(DEFAULT_SOUND_SETTINGS);
   const notifSettingsRef = useRef<NotificationSettings>(DEFAULT_NOTIFICATION_SETTINGS);
+  const nasJobStatuses = useRef<Map<string, string> | null>(null);
+  const jobsRequest = useRef({ sequence: 0 });
   useEffect(() => {
     safeInvoke<CommandResult<AppSettings>>("get_settings").then((result) => {
       if (result.success && result.data) {
@@ -924,6 +1039,15 @@ export function JobsView() {
         if (result.data.notification) notifSettingsRef.current = result.data.notification;
       }
     });
+  }, []);
+
+  useEffect(() => {
+    if (!IS_NAS) return;
+    const update = (event: Event) => {
+      soundSettingsRef.current = (event as CustomEvent<SoundSettings>).detail;
+    };
+    window.addEventListener("dit-sound-settings", update);
+    return () => window.removeEventListener("dit-sound-settings", update);
   }, []);
 
   // Report active job count for exit confirmation dialog
@@ -936,21 +1060,52 @@ export function JobsView() {
   }, [activeOffloads]);
 
   const loadJobs = useCallback(async () => {
+    const request = ++jobsRequest.current.sequence;
     try {
-      const result = await safeInvoke<CommandResult<JobInfo[]>>("list_jobs");
+      const result = await safeInvoke<CommandResult<WorkspaceJob[]>>("list_jobs");
+      if (request !== jobsRequest.current.sequence) return;
       if (result.success && result.data) {
+        if (IS_NAS) {
+          const previous = nasJobStatuses.current;
+          if (previous) {
+            for (const job of result.data) {
+              const status = previous.get(job.id);
+              if (status === "pending" || status === "copying" || status === "verifying") {
+                if (job.status === "completed") playChime("taskComplete", soundSettingsRef.current);
+                if (["failed", "error", "completed_with_errors"].includes(job.status)) {
+                  playChime("taskFailed", soundSettingsRef.current);
+                }
+              }
+            }
+          }
+          nasJobStatuses.current = new Map(result.data.map((job) => [job.id, job.status]));
+        }
         setJobs(result.data);
+        setJobsLoaded(true);
+        setListError(null);
+      } else {
+        setListError(result.error || tRef.current.jobs.jobListFailed);
       }
     } catch (err) {
-      console.error("Failed to load jobs:", err);
+      if (request === jobsRequest.current.sequence) setListError(String(err));
     }
   }, []);
 
   // Poll DB jobs (for completed/historical jobs)
   useEffect(() => {
-    loadJobs();
-    const interval = setInterval(loadJobs, 3000);
-    return () => clearInterval(interval);
+    const request = jobsRequest.current;
+    let mounted = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      await loadJobs();
+      if (mounted) timer = setTimeout(poll, IS_NAS ? 1000 : 3000);
+    };
+    void poll();
+    return () => {
+      mounted = false;
+      request.sequence++;
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [loadJobs]);
 
   // Listen for quick-copy events from VolumeView
@@ -1232,6 +1387,10 @@ export function JobsView() {
       });
 
       if (result.success && result.data) {
+        if (IS_NAS) {
+          await loadJobs();
+          return;
+        }
         const jobId = result.data;
 
         // Register ActiveOffload IMMEDIATELY so that any events already
@@ -1259,9 +1418,27 @@ export function JobsView() {
     }
   };
 
-  // Called when user clicks "Start" in NewOffloadDialog — detect conflicts first
+  const checkConflictsAndStart = async (request: StartOffloadRequest) => {
+    const result = await safeInvoke<CommandResult<FileConflict[]>>("detect_conflicts", {
+      sourcePath: request.sourcePath,
+      destPaths: request.destPaths,
+    });
+    if (!result.success || !Array.isArray(result.data)) {
+      throw new Error(result.error || t.jobs.conflictCheckFailed);
+    }
+    if (result.data.length === 0) {
+      await executeStartOffload(request);
+      return;
+    }
+    setPendingRequest(request);
+    setDetectedConflicts(result.data);
+    setShowConflictDialog(true);
+    setLoading(false);
+  };
+
   const handleStartOffload = async (request: StartOffloadRequest) => {
     setShowNewDialog(false);
+    setQuickCopySource(undefined);
     setError(null);
 
     try {
@@ -1300,23 +1477,7 @@ export function JobsView() {
         return;
       }
 
-      // Step 3: Detect conflicts before starting
-      const conflictResult = await safeInvoke<CommandResult<FileConflict[]>>(
-        "detect_conflicts",
-        { sourcePath: request.sourcePath, destPaths: request.destPaths }
-      );
-
-      if (conflictResult.success && conflictResult.data && conflictResult.data.length > 0) {
-        // Conflicts found — show resolution dialog
-        setPendingRequest(request);
-        setDetectedConflicts(conflictResult.data);
-        setShowConflictDialog(true);
-        setLoading(false);
-        return;
-      }
-
-      // No issues — proceed directly
-      await executeStartOffload(request);
+      await checkConflictsAndStart(request);
     } catch (err) {
       setError(String(err));
       setLoading(false);
@@ -1347,18 +1508,7 @@ export function JobsView() {
       // Continue with conflict detection, then start offload
       try {
         setLoading(true);
-        const conflictResult = await safeInvoke<CommandResult<FileConflict[]>>(
-          "detect_conflicts",
-          { sourcePath: req.sourcePath, destPaths: req.destPaths }
-        );
-        if (conflictResult.success && conflictResult.data && conflictResult.data.length > 0) {
-          setPendingRequest(req);
-          setDetectedConflicts(conflictResult.data);
-          setShowConflictDialog(true);
-          setLoading(false);
-          return;
-        }
-        await executeStartOffload(req);
+        await checkConflictsAndStart(req);
       } catch (err) {
         setError(String(err));
         setLoading(false);
@@ -1373,13 +1523,19 @@ export function JobsView() {
     setLoading(false);
   };
 
-  const handleRecover = async (jobId: string) => {
+  const handleRecover = async (jobId: string, missingHandle = false) => {
     try {
       setError(null);
+      if (IS_NAS) {
+        const result = await safeInvoke<CommandResult<string>>("resume_offload", { jobId });
+        if (!result.success) setError(result.error || t.jobs.actionFailed);
+        await loadJobs();
+        return;
+      }
       // Guard only live workflows. Terminal active cards can be recovered in
       // the same UI session without requiring an app restart.
       const existingActive = activeOffloads.get(jobId);
-      if (existingActive && isTerminablePhase(existingActive.phase)) return;
+      if (!missingHandle && existingActive && isTerminablePhase(existingActive.phase)) return;
       // 1. Register ActiveOffload FIRST so the event listener can match events
       //    from the moment the backend starts emitting (fixes race condition where
       //    events were dropped because ActiveOffload wasn't in the map yet)
@@ -1422,6 +1578,10 @@ export function JobsView() {
         originalJobId: jobId,
       });
       if (result.success && result.data) {
+        if (IS_NAS) {
+          await loadJobs();
+          return;
+        }
         const newJobId = result.data;
         // Pre-register the new ActiveOffload
         const origJob = jobs.find((j) => j.id === jobId);
@@ -1470,25 +1630,25 @@ export function JobsView() {
   const getStatusColor = (status: string): string => {
     switch (status) {
       case "completed":
-        return "#22c55e";
+        return "#81c995";
       case "copying":
       case "verifying":
-        return "#3b82f6";
+        return "#a8c7fa";
       case "failed":
       case "error":
       case "completed_with_errors":
-        return "#ef4444";
+        return "#f28b82";
       case "pending":
       case "paused":
-        return "#f59e0b";
+        return "#f0c987";
       case "terminated":
-        return "#dc2626";
+        return "#9da3b0";
       case "skipped":
-        return "#a3a3a3";
+        return "#7d8494";
       case "conflict":
-        return "#f97316";
+        return "#f4b183";
       default:
-        return "#71717a";
+        return "#7d8494";
     }
   };
 
@@ -1520,8 +1680,10 @@ export function JobsView() {
 
   // Combine active offloads (sorted newest first) + DB jobs
   const activeList = useMemo(
-    () => Array.from(activeOffloads.values()).sort((a, b) => b.startedAt - a.startedAt),
-    [activeOffloads]
+    () => IS_NAS
+      ? jobs.filter((job) => job.status === "copying" || job.status === "verifying").map(nasOffload)
+      : Array.from(activeOffloads.values()).sort((a, b) => b.startedAt - a.startedAt),
+    [activeOffloads, jobs]
   );
 
   // Filter out DB jobs that already have an active offload tracker
@@ -1530,17 +1692,29 @@ export function JobsView() {
     return jobs.filter((j) => !activeJobIds.has(j.id));
   }, [activeList, jobs]);
 
-  const terminableActiveJobIds = useMemo(
-    () => activeList.filter((o) => isTerminablePhase(o.phase)).map((o) => o.jobId),
-    [activeList]
-  );
-
-  // ─── Selection & Action Handlers ─────────────────────────────────────
-
-  const allJobIds = [
-    ...activeList.map((o) => o.jobId),
-    ...dbOnlyJobs.map((j) => j.id),
+  const filters: { id: QueueFilter; label: string }[] = [
+    { id: "all", label: t.jobs.allJobs },
+    { id: "running", label: t.jobs.runningJobs },
+    { id: "attention", label: t.jobs.attentionJobs },
+    { id: "completed", label: t.jobs.finishedJobs },
   ];
+  const visibleLive = activeList.filter((job) => matchesLiveFilter(job, queueFilter));
+  const visibleHistory = dbOnlyJobs.filter((job) => matchesHistoryFilter(job, queueFilter));
+  const visibleIds = [...visibleLive.map((job) => job.jobId), ...visibleHistory.map((job) => job.id)];
+  const runningIds = visibleLive.filter((job) => !job.isPaused && isTerminablePhase(job.phase)).map((job) => job.jobId);
+  const pausedLive = visibleLive.filter((job) => job.isPaused && isTerminablePhase(job.phase));
+  const pausedHistory = visibleHistory.filter((job) => job.status === "paused");
+  const terminableIds = visibleLive.filter((job) => isTerminablePhase(job.phase)).map((job) => job.jobId);
+  if (IS_NAS) terminableIds.push(...pausedHistory.map((job) => job.id));
+  const selectedIds = visibleIds.filter((id) => selectedJobs.has(id));
+  const selectedRunning = runningIds.filter((id) => selectedJobs.has(id));
+  const selectedTerminable = terminableIds.filter((id) => selectedJobs.has(id));
+  const selectedDeletable = IS_NAS ? [] : selectedIds.filter((id) => !terminableIds.includes(id));
+
+  const changeFilter = (filter: QueueFilter) => {
+    setQueueFilter(filter);
+    setSelectedJobs(new Set());
+  };
 
   const toggleSelectJob = (jobId: string) => {
     setSelectedJobs((prev) => {
@@ -1551,59 +1725,70 @@ export function JobsView() {
     });
   };
 
-  const selectAllJobs = () => setSelectedJobs(new Set(allJobIds));
-  const deselectAllJobs = () => setSelectedJobs(new Set());
-
-  const handlePause = async (jobId: string) => {
-    try {
-      // Immediately update local state for instant UI feedback
+  // Batch commands only return a count. Use the per-job result to update the
+  // right cards when one workflow finishes between selection and execution.
+  const runJobCommand = async (command: "pause_offload" | "terminate_offload" | "delete_job", ids: string[]) => {
+    setError(null);
+    const failures: string[] = [];
+    const succeeded = new Set<string>();
+    for (const jobId of ids) {
+      try {
+        const result = await safeInvoke<CommandResult<boolean>>(command, { jobId });
+        if (result.success) {
+          succeeded.add(jobId);
+        } else {
+          failures.push(result.error || t.jobs.actionFailed);
+        }
+      } catch (err) {
+        failures.push(String(err));
+      }
+    }
+    if (succeeded.size > 0) {
       setActiveOffloads((prev) => {
         const next = new Map(prev);
-        const offload = next.get(jobId);
-        if (offload) {
-          next.set(jobId, { ...offload, isPaused: true, phaseMessage: t.jobs.phasePaused, currentSpeed: 0 });
+        for (const id of succeeded) {
+          if (command === "delete_job") {
+            next.delete(id);
+            continue;
+          }
+          const job = next.get(id);
+          if (!job || isTerminalPhase(job.phase)) continue;
+          if (command === "pause_offload") {
+            next.set(id, { ...job, isPaused: true, phaseMessage: t.jobs.phasePaused, currentSpeed: 0 });
+          } else {
+            next.set(id, { ...job, phase: "Terminated", phaseMessage: t.jobs.phaseTerminated, currentSpeed: 0, isPaused: false });
+          }
         }
         return next;
       });
-      await safeInvoke("pause_offload", { jobId });
-      await loadJobs();
-    } catch (err) {
-      setError(String(err));
+      setSelectedJobs((prev) => new Set([...prev].filter((id) => !succeeded.has(id))));
     }
+    if (failures.length) setError([...new Set(failures)].join("\n"));
+    await loadJobs();
   };
 
   const handleResumePaused = async (jobId: string) => {
     try {
-      // Immediately update local state for instant UI feedback
-      setActiveOffloads((prev) => {
-        const next = new Map(prev);
-        const offload = next.get(jobId);
-        if (offload) {
-          next.set(jobId, { ...offload, isPaused: false, phaseMessage: t.jobs.phaseResuming });
-        }
-        return next;
-      });
+      setError(null);
       const result = await safeInvoke<CommandResult<boolean>>("resume_paused_offload", { jobId });
       if (!result.success) {
-        // Workflow handle gone (e.g., app restarted) — fall back to resume_offload
-        // which creates a new workflow from pending DB tasks
-        setActiveOffloads((prev) => {
-          const next = new Map(prev);
-          const job = jobs.find((j) => j.id === jobId);
-          next.set(jobId, createActiveOffload(jobId, job?.name || "Resumed Offload"));
-          return next;
-        });
-        const resumeResult = await safeInvoke<CommandResult<string>>("resume_offload", { jobId });
-        if (!resumeResult.success) {
-          // Both resume methods failed — clean up and show error
-          setActiveOffloads((prev) => {
-            const next = new Map(prev);
-            next.delete(jobId);
-            return next;
-          });
-          setError(resumeResult.error || "Resume failed");
+        if (IS_NAS) {
+          setError(result.error || t.jobs.actionFailed);
+          await loadJobs();
+          return;
         }
+        // The native command returns an unsuccessful result when the handle
+        // has disappeared. Recover from checkpoints as for a persisted job.
+        await handleRecover(jobId, true);
+        return;
       }
+      setActiveOffloads((prev) => {
+        const job = prev.get(jobId);
+        if (!job || isTerminalPhase(job.phase)) return prev;
+        const next = new Map(prev);
+        next.set(jobId, { ...job, isPaused: false, phaseMessage: t.jobs.phaseResuming, lastBytesSnapshot: job.completedBytes, lastSnapshotTime: Date.now() });
+        return next;
+      });
       await loadJobs();
     } catch (err) {
       setError(String(err));
@@ -1617,38 +1802,9 @@ export function JobsView() {
 
   const handleTerminateExecute = async () => {
     if (!terminateTarget) return;
-    try {
-      const targets = Array.isArray(terminateTarget) ? terminateTarget : [terminateTarget];
-      if (Array.isArray(terminateTarget)) {
-        await safeInvoke("batch_terminate", { jobIds: terminateTarget });
-      } else {
-        await safeInvoke("terminate_offload", { jobId: terminateTarget });
-      }
-      // Immediately update frontend state for responsiveness
-      // (backend also emits Terminated event, but this ensures instant UI update)
-      setActiveOffloads((prev) => {
-        const next = new Map(prev);
-        for (const jid of targets) {
-          const o = next.get(jid);
-          if (o && isTerminablePhase(o.phase)) {
-            next.set(jid, {
-              ...o,
-              phase: "Terminated" as OffloadPhase,
-              phaseMessage: t.jobs.phaseTerminated,
-              currentSpeed: 0,
-              isPaused: false,
-            });
-          }
-        }
-        return next;
-      });
-      setSelectedJobs(new Set());
-      await loadJobs();
-    } catch (err) {
-      setError(String(err));
-    }
     setShowTerminateConfirm(false);
     setTerminateTarget(null);
+    await runJobCommand("terminate_offload", Array.isArray(terminateTarget) ? terminateTarget : [terminateTarget]);
   };
 
   const handleDeleteConfirm = (target: string | string[]) => {
@@ -1658,63 +1814,17 @@ export function JobsView() {
 
   const handleDeleteExecute = async () => {
     if (!deleteTarget) return;
-    try {
-      if (Array.isArray(deleteTarget)) {
-        await safeInvoke("batch_delete", { jobIds: deleteTarget });
-      } else {
-        await safeInvoke("delete_job", { jobId: deleteTarget });
-      }
-      setSelectedJobs(new Set());
-      await loadJobs();
-    } catch (err) {
-      setError(String(err));
-    }
     setShowDeleteConfirm(false);
     setDeleteTarget(null);
-  };
-
-  const handleBatchPause = async () => {
-    const ids = Array.from(selectedJobs);
-    if (ids.length === 0) return;
-    try {
-      await safeInvoke("batch_pause", { jobIds: ids });
-      await loadJobs();
-    } catch (err) {
-      setError(String(err));
-    }
-  };
-
-  const handlePauseAll = async () => {
-    // Only pause active offloads (with real workflow handles).
-    // DB-only jobs with "copying"/"verifying" status are orphaned (no workflow) — skip them.
-    const runningIds = activeList
-      .filter((o) => o.phase !== "Complete" && o.phase !== "Failed" && o.phase !== "Terminated")
-      .map((o) => o.jobId);
-    if (runningIds.length === 0) return;
-    try {
-      await safeInvoke("batch_pause", { jobIds: runningIds });
-      await loadJobs();
-    } catch (err) {
-      setError(String(err));
-    }
+    await runJobCommand("delete_job", Array.isArray(deleteTarget) ? deleteTarget : [deleteTarget]);
   };
 
   const handleResumeAll = async () => {
-    // Resume active offloads that are paused
-    const activePausedIds = activeList
-      .filter((o) => o.isPaused)
-      .map((o) => o.jobId);
-    for (const id of activePausedIds) {
-      await safeInvoke("resume_paused_offload", { jobId: id }).catch(() => {});
+    for (const job of pausedLive) await handleResumePaused(job.jobId);
+    for (const job of pausedHistory) {
+      if (IS_NAS) await handleResumePaused(job.id);
+      else await handleRecover(job.id);
     }
-    // Resume DB-only paused jobs
-    const dbPausedIds = dbOnlyJobs
-      .filter((j) => j.status === "paused")
-      .map((j) => j.id);
-    for (const id of dbPausedIds) {
-      await safeInvoke("resume_paused_offload", { jobId: id }).catch(() => {});
-    }
-    await loadJobs();
   };
 
   const isJobActive = (status: string) =>
@@ -1736,7 +1846,7 @@ export function JobsView() {
       </div>
 
       {error && (
-        <div className="error-banner">
+        <div className="error-banner" role="alert">
           <span>{error}</span>
           <button onClick={() => setError(null)}>{t.common.dismiss}</button>
         </div>
@@ -1777,65 +1887,83 @@ export function JobsView() {
         />
       )}
 
-      {/* Job Toolbar */}
       {(activeList.length > 0 || dbOnlyJobs.length > 0) && (
+        <div className="queue-filters" role="group" aria-label={t.jobs.title}>
+          {filters.map(({ id, label }) => (
+            <button key={id} type="button" className={`queue-filter queue-filter--${id}`}
+              aria-pressed={queueFilter === id} onClick={() => changeFilter(id)}>
+              <span className="queue-filter-label">{label}</span>
+              <strong>{activeList.filter((job) => matchesLiveFilter(job, id)).length +
+                dbOnlyJobs.filter((job) => matchesHistoryFilter(job, id)).length}</strong>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {visibleIds.length > 0 && (
         <div className="job-toolbar">
+          <label className="queue-select-all">
+            <input type="checkbox" className="job-checkbox"
+              checked={selectedIds.length === visibleIds.length}
+              ref={(node) => { if (node) node.indeterminate = selectedIds.length > 0 && selectedIds.length < visibleIds.length; }}
+              onChange={(e) => setSelectedJobs(new Set(e.target.checked ? visibleIds : []))} />
+            {t.jobs.selectAll}
+          </label>
           <div className="job-toolbar-group">
-            <button className="btn-toolbar" onClick={selectAllJobs}>
-              {t.jobs.selectAll}
-            </button>
-            <button className="btn-toolbar" onClick={deselectAllJobs}>
-              {t.jobs.deselectAll}
-            </button>
-            {selectedJobs.size > 0 && (
+            {selectedIds.length > 0 ? (
               <>
-                <div className="job-toolbar-divider" />
-                <button className="btn-toolbar btn-toolbar--warning" onClick={handleBatchPause}>
-                  {t.jobs.pauseSelected} ({selectedJobs.size})
-                </button>
-                <button
-                  className="btn-toolbar btn-toolbar--danger"
-                  onClick={() => handleTerminateConfirm(Array.from(selectedJobs))}
-                >
-                  {t.jobs.terminateSelected} ({selectedJobs.size})
-                </button>
-                <button
-                  className="btn-toolbar btn-toolbar--danger"
-                  onClick={() => handleDeleteConfirm(Array.from(selectedJobs))}
-                >
-                  {t.jobs.deleteSelected} ({selectedJobs.size})
-                </button>
+                {selectedRunning.length > 0 && (
+                  <button className="btn-toolbar" onClick={() => runJobCommand("pause_offload", selectedRunning)}>
+                    {t.jobs.pauseSelected} ({selectedRunning.length})
+                  </button>
+                )}
+                {selectedTerminable.length > 0 && (
+                  <button className="btn-toolbar btn-toolbar--danger" onClick={() => handleTerminateConfirm(selectedTerminable)}>
+                    {t.jobs.terminateSelected} ({selectedTerminable.length})
+                  </button>
+                )}
+                {selectedDeletable.length > 0 && (
+                  <button className="btn-toolbar btn-toolbar--danger" onClick={() => handleDeleteConfirm(selectedDeletable)}>
+                    {t.jobs.deleteSelected} ({selectedDeletable.length})
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {runningIds.length > 0 && <button className="btn-toolbar" onClick={() => runJobCommand("pause_offload", runningIds)}>{t.jobs.pauseAll}</button>}
+                {pausedLive.length + pausedHistory.length > 0 && <button className="btn-toolbar" onClick={handleResumeAll}>{t.jobs.resumeAll}</button>}
+                {terminableIds.length > 0 && <button className="btn-toolbar btn-toolbar--danger" onClick={() => handleTerminateConfirm(terminableIds)}>{t.jobs.terminateAll}</button>}
               </>
             )}
-          </div>
-          <div className="job-toolbar-group">
-            <button className="btn-toolbar" onClick={handlePauseAll}>
-              {t.jobs.pauseAll}
-            </button>
-            <button className="btn-toolbar" onClick={handleResumeAll}>
-              {t.jobs.resumeAll}
-            </button>
-            <button
-              className="btn-toolbar btn-toolbar--danger"
-              onClick={() => handleTerminateConfirm(terminableActiveJobIds)}
-              disabled={terminableActiveJobIds.length === 0}
-            >
-              {t.jobs.terminateAll}
-            </button>
           </div>
         </div>
       )}
 
-      {activeList.length === 0 && dbOnlyJobs.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-icon">&#x1F4C1;</div>
-          <h3>{t.jobs.noJobs}</h3>
-          <p>{t.jobs.noJobsHint}</p>
-        </div>
+      {listError && <div className="error-banner" role="alert">{listError}</div>}
+      {visibleIds.length === 0 ? (
+        jobsLoaded && (!listError || activeList.length + dbOnlyJobs.length > 0) ? (
+          <div className="empty-state queue-empty">
+            <svg className="queue-empty-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <rect x="8" y="10" width="32" height="27" rx="4" />
+              <path d="M8 28h32M15 32.5h5M17 20h14m-4-4 4 4-4 4" />
+            </svg>
+            {activeList.length + dbOnlyJobs.length === 0 ? (
+              <>
+                <h3>{t.jobs.noJobs}</h3>
+                <p>{t.jobs.noJobsHint}</p>
+              </>
+            ) : (
+              <>
+                <h3>{t.jobs.noMatchingJobs}</h3>
+                <button className="btn-secondary" onClick={() => changeFilter("all")}>{t.jobs.allJobs}</button>
+              </>
+            )}
+          </div>
+        ) : !listError && <div className="queue-loading" role="status">{t.common.loading}</div>
       ) : (
         <div className="jobs-list">
           {/* Active offloads with live event data */}
-          {activeList.map((offload) => {
+          {visibleLive.map((offload) => {
             const phaseInfo = PHASE_INFO[offload.phase];
             const pct =
               offload.totalBytes > 0
@@ -1850,10 +1978,14 @@ export function JobsView() {
               phaseElapsedSecs > 0 && offload.completedBytes > 0
                 ? offload.completedBytes / phaseElapsedSecs
                 : 0;
-            const eta =
-              isRunning && phaseAverageSpeed > 0
+            const eta = IS_NAS ? offload.nasEta ?? 0
+              : isRunning && phaseAverageSpeed > 0
                 ? (offload.totalBytes - offload.completedBytes) / phaseAverageSpeed
                 : 0;
+            const fileProgress = offload.nasFileProgress;
+            const fileProgressText = fileProgress
+              ? `${Math.floor(fileProgress.copiedBytes * 100 / fileProgress.totalBytes)}% (${formatBytes(fileProgress.copiedBytes)} / ${formatBytes(fileProgress.totalBytes)})`
+              : null;
 
             const isExpanded = expandedJobId === offload.jobId;
 
@@ -1867,27 +1999,28 @@ export function JobsView() {
                     <input
                       type="checkbox"
                       className="job-checkbox"
+                      aria-label={offload.name || offload.jobId}
                       checked={selectedJobs.has(offload.jobId)}
                       onChange={() => toggleSelectJob(offload.jobId)}
                     />
-                    <span className="job-name">{offload.name || `Offload ${offload.jobId.slice(0, 8)}…`}</span>
+                    <button type="button" className="job-name" aria-expanded={isExpanded}
+                      onClick={() => setExpandedJobId(isExpanded ? null : offload.jobId)}>
+                      {offload.name || `Offload ${offload.jobId.slice(0, 8)}…`}
+                    </button>
                     <div className="job-header-right">
                       <span
                         className="job-phase-badge"
                         style={{
-                          backgroundColor: phaseInfo.color + "22",
+                          backgroundColor: phaseInfo.color + "1c",
                           color: phaseInfo.color,
-                          borderColor: phaseInfo.color + "44",
+                          borderColor: phaseInfo.color + "33",
                         }}
                       >
-                        {isRunning && !offload.isPaused && (
-                          <span className="pulse-dot" style={{ backgroundColor: phaseInfo.color }} />
-                        )}
                         {offload.isPaused ? t.jobs.statusPaused : phaseInfo.label}
                       </span>
                       {isRunning && !offload.isPaused && (
                         <>
-                          <button className="btn-pause" onClick={() => handlePause(offload.jobId)} title={t.jobs.pause}>
+                          <button className="btn-pause" onClick={() => runJobCommand("pause_offload", [offload.jobId])} title={t.jobs.pause}>
                             &#x23F8;
                           </button>
                           <button className="btn-terminate" onClick={() => handleTerminateConfirm(offload.jobId)} title={t.jobs.terminate}>
@@ -1908,6 +2041,7 @@ export function JobsView() {
                       <button
                         className={`job-expand-btn ${isExpanded ? "job-expand-btn--open" : ""}`}
                         onClick={() => setExpandedJobId(isExpanded ? null : offload.jobId)}
+                        aria-expanded={isExpanded}
                         title={t.jobs.details}
                       >
                         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
@@ -1923,7 +2057,11 @@ export function JobsView() {
                         {offload.currentFile}
                       </span>
                     )}
+                    {!offload.currentFile && offload.sourcePath && (
+                      <span className="job-source" title={offload.sourcePath}>{offload.sourcePath}</span>
+                    )}
                     <span className="job-stats">
+                      {fileProgressText && <>{fileProgressText}{" \u00B7 "}</>}
                       {offload.completedFiles}/{offload.totalFiles} {t.common.files}
                       {offload.totalBytes > 0 && (
                         <>
@@ -1968,11 +2106,13 @@ export function JobsView() {
                 {isExpanded && (
                   <div className="job-detail-panel">
                     <div className="job-detail-grid">
+                      <NasDestinations destinations={offload.nasDestinations} />
                       <div className="job-detail-item">
                         <span className="job-detail-label">{t.jobs.currentFile}</span>
                         <span className="job-detail-value job-detail-file" title={offload.currentFile}>
                           {offload.currentFile || "—"}
                         </span>
+                        {fileProgressText && <span className="job-detail-value">{fileProgressText}</span>}
                       </div>
                       <div className="job-detail-item">
                         <span className="job-detail-label">{t.jobs.speed}</span>
@@ -2031,7 +2171,7 @@ export function JobsView() {
                           const data = smoothed.length === 1 ? [smoothed[0], smoothed[0]] : smoothed;
                           segments.push({
                             phase,
-                            color: info?.color || "#3b82f6",
+                            color: info?.color || "#a8c7fa",
                             label: info?.label || phase,
                             data,
                             offset: segStart,
@@ -2061,7 +2201,7 @@ export function JobsView() {
                             {Array.from(legendPhases.entries()).map(([phase, { color, label }]) => (
                               <span key={phase} className="speed-chart-legend-item">
                                 <span className="speed-chart-legend-dot" style={{ backgroundColor: color }} />
-                                <span style={{ color: phase === offload.phase ? color : "#71717a" }}>
+                                <span style={{ color: phase === offload.phase ? color : "var(--color-faint)" }}>
                                   {label}
                                 </span>
                               </span>
@@ -2177,7 +2317,7 @@ export function JobsView() {
           })}
 
           {/* Historical / DB-only jobs */}
-          {dbOnlyJobs.map((job) => {
+          {visibleHistory.map((job) => {
             const isExpanded = expandedJobId === job.id;
             return (
               <div key={job.id} className="job-card">
@@ -2186,22 +2326,29 @@ export function JobsView() {
                     <input
                       type="checkbox"
                       className="job-checkbox"
+                      aria-label={job.name || job.id}
                       checked={selectedJobs.has(job.id)}
                       onChange={() => toggleSelectJob(job.id)}
                     />
-                    <span className="job-name">{job.name || `Offload ${job.id.slice(0, 8)}…`}</span>
+                    <button type="button" className="job-name" aria-expanded={isExpanded}
+                      onClick={() => setExpandedJobId(isExpanded ? null : job.id)}>
+                      {job.name || `Offload ${job.id.slice(0, 8)}…`}
+                    </button>
                     <div className="job-header-right">
                       <span className={getStatusBadgeClass(job.status)}>
-                        {translateStatus(job.status, t)}
+                        {IS_NAS && job.status === "pending" && job.sourceAvailable === false
+                          ? t.common.nasWaitingForSource : translateStatus(job.status, t)}
                       </span>
-                      {/* DB-only jobs are orphaned (no active workflow).
-                          Always show recover button — never "continue" (workflow is gone). */}
-                      {(isJobActive(job.status) || isJobPaused(job.status)) && (
-                        <button className="btn-recover" onClick={() => handleRecover(job.id)} title={t.common.recover}>&#x25B6;</button>
+                      {IS_NAS && isJobPaused(job.status) ? (
+                        <button className="btn-recover btn-sm" onClick={() => handleResumePaused(job.id)}>{t.jobs.resume}</button>
+                      ) : (job.status === "pending" || job.status === "failed" || isJobActive(job.status) || isJobPaused(job.status) || job.failedTasks > 0 || (IS_NAS && job.status === "error")) &&
+                        job.status !== "completed" && job.status !== "terminated" && (
+                        <button className="btn-recover btn-sm" disabled={IS_NAS && job.sourceAvailable === false} onClick={() => handleRecover(job.id)}>{t.common.recover}</button>
                       )}
                       <button
                         className={`job-expand-btn ${isExpanded ? "job-expand-btn--open" : ""}`}
                         onClick={() => setExpandedJobId(isExpanded ? null : job.id)}
+                        aria-expanded={isExpanded}
                         title={t.jobs.details}
                       >
                         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
@@ -2236,6 +2383,7 @@ export function JobsView() {
                 {isExpanded && (
                   <div className="job-detail-panel">
                     <div className="job-detail-grid">
+                      <NasDestinations destinations={job.nasDestinations} />
                       <div className="job-detail-item">
                         <span className="job-detail-label">{t.jobs.sourceCard}</span>
                         <span className="job-detail-value job-detail-file" title={job.sourcePath}>
@@ -2262,7 +2410,7 @@ export function JobsView() {
                       </div>
                       <div className="job-detail-item">
                         <span className="job-detail-label">{t.jobs.failed}</span>
-                        <span className="job-detail-value" style={job.failedTasks > 0 ? { color: "#ef4444" } : undefined}>
+                        <span className="job-detail-value" style={job.failedTasks > 0 ? { color: "var(--color-danger)" } : undefined}>
                           {job.failedTasks}
                         </span>
                       </div>
@@ -2276,21 +2424,14 @@ export function JobsView() {
                   </div>
                 )}
 
-                <div className="job-actions">
+                {job.nasError && <div className="job-error-msg">{job.nasError}</div>}
+
+                {isExpanded && <div className="job-actions">
                   {job.failedTasks > 0 && (
                     <span className="failed-badge">{job.failedTasks} {t.jobs.failed}</span>
                   )}
-                  {(job.status === "pending" || job.status === "failed" || isJobActive(job.status) || isJobPaused(job.status) || job.failedTasks > 0) &&
-                    job.status !== "completed" &&
-                    job.status !== "terminated" && (
-                      <button
-                        className="btn-recover btn-sm"
-                        onClick={() => handleRecover(job.id)}
-                      >
-                        {t.common.recover}
-                      </button>
-                    )}
-                  {(job.status === "completed" || job.status === "failed" || job.status === "terminated" || job.status === "completed_with_errors") && (
+                  {(job.status === "completed" || job.status === "failed" || job.status === "terminated" ||
+                    job.status === "completed_with_errors" || (IS_NAS && job.status === "error")) && (
                     <>
                       <button
                         className="btn-rerun btn-sm"
@@ -2310,12 +2451,13 @@ export function JobsView() {
                   )}
                   <button
                     className="btn-delete"
+                    disabled={IS_NAS}
                     onClick={() => handleDeleteConfirm(job.id)}
                     title={t.common.delete}
                   >
                     {t.common.delete}
                   </button>
-                </div>
+                </div>}
               </div>
             );
           })}

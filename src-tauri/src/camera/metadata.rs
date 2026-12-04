@@ -80,7 +80,7 @@ pub fn is_video_file(path: &Path) -> bool {
 }
 
 /// Try to find ffprobe in common locations
-fn find_ffprobe() -> Option<String> {
+pub(crate) fn find_ffprobe() -> Option<String> {
     // Try PATH first
     if Command::new("ffprobe").arg("-version").output().is_ok() {
         return Some("ffprobe".to_string());
@@ -114,7 +114,15 @@ pub fn probe_media_file(file_path: &Path, cache_dir: Option<&Path>) -> MediaMeta
         }
     };
 
-    let output = match Command::new(&ffprobe)
+    probe_with_ffprobe(&ffprobe, file_path, cache_dir)
+}
+
+pub(crate) fn probe_with_ffprobe(
+    ffprobe: &str,
+    file_path: &Path,
+    cache_dir: Option<&Path>,
+) -> MediaMetadata {
+    let output = match Command::new(ffprobe)
         .args([
             "-v",
             "error",

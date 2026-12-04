@@ -1,0 +1,21 @@
+/* Desktop shell visual refinements — harmonized with global frosted-glass tokens. */
+
+.jobs-view .job-source,
+.jobs-view .job-current-file,
+.jobs-view .job-stats,
+.report-hash,
+.volume-measurements,
+.report-stat-value,
+.rushes-stat-value,
+.mhl-result-card strong {
+  font-variant-numeric: tabular-nums;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}

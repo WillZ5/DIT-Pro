@@ -37,7 +37,11 @@ use crate::volume;
 
 // ─── Configuration ───────────────────────────────────────────────────────
 
-const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_secs(2);
+const PROGRESS_EMIT_INTERVAL: Duration = if cfg!(feature = "nas") {
+    Duration::from_millis(250)
+} else {
+    Duration::from_secs(2)
+};
 
 /// User's decision for a conflicting file
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -936,7 +940,9 @@ impl OffloadWorkflow {
                 message: "Generating ASC MHL manifests...".into(),
                 name: None,
             });
-            mhl_paths = self.seal_mhl(&source_files, &source_hashes).await?;
+            mhl_paths = self
+                .seal_mhl(&source_files, &source_hashes, &mut errors)
+                .await?;
         }
 
         let cleaned_sidecars = self.cleanup_appledouble_sidecars_in_destinations();
@@ -948,7 +954,7 @@ impl OffloadWorkflow {
         }
 
         // ── Phase 7: Cloud Synchronization (optional) ───────────────
-        if self.config.cloud_config.enabled && failed_count == 0 {
+        if self.config.cloud_config.enabled && failed_count == 0 && errors.is_empty() {
             self.run_cloud_sync(&mhl_paths).await?;
         }
 
@@ -997,18 +1003,7 @@ impl OffloadWorkflow {
             name: None,
         });
 
-        self.emit(OffloadEvent::Complete {
-            total_files,
-            total_bytes,
-            duration_secs: duration,
-            mhl_paths: mhl_paths
-                .iter()
-                .map(|p| p.to_string_lossy().into())
-                .collect(),
-            failed_files: failed_count,
-        });
-
-        Ok(OffloadResult {
+        let result = OffloadResult {
             job_id: self.config.job_id.clone(),
             success,
             total_files,
@@ -1018,7 +1013,9 @@ impl OffloadWorkflow {
             source_hashes,
             mhl_paths,
             errors,
-        })
+        };
+        self.emit_completion(&result);
+        Ok(result)
     }
 
     /// Execute a resume workflow for an existing job with pending tasks.
@@ -1065,7 +1062,9 @@ impl OffloadWorkflow {
             if seen.insert(task.source_path.clone()) {
                 let abs_path = PathBuf::from(&task.source_path);
                 let rel_path = match abs_path.strip_prefix(&self.config.source_path) {
-                    Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+                    Ok(rel) => rel
+                        .to_string_lossy()
+                        .replace(std::path::MAIN_SEPARATOR, "/"),
                     Err(_) => {
                         // Path escape: abs_path is outside source_path — mark as failed
                         // to prevent writing to arbitrary locations via dest_root.join(abs_path)
@@ -1241,7 +1240,10 @@ impl OffloadWorkflow {
                     Ok(SourceFile {
                         rel_path: p
                             .strip_prefix(&self.config.source_path)
-                            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                            .map(|rel| {
+                                rel.to_string_lossy()
+                                    .replace(std::path::MAIN_SEPARATOR, "/")
+                            })
                             .unwrap_or_else(|_| {
                                 p.file_name()
                                     .unwrap_or_default()
@@ -1295,7 +1297,9 @@ impl OffloadWorkflow {
                     let (source_path, file_size, xxh64, sha256, md5, xxh128, xxh3) = row?;
                     let abs_path = PathBuf::from(&source_path);
                     let rel_path = match abs_path.strip_prefix(&self.config.source_path) {
-                        Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+                        Ok(rel) => rel
+                            .to_string_lossy()
+                            .replace(std::path::MAIN_SEPARATOR, "/"),
                         Err(_) => continue, // skip mismatched paths
                     };
                     if seen_sources.insert(source_path.clone()) {
@@ -1329,7 +1333,7 @@ impl OffloadWorkflow {
                 }
                 (files, hashes)
             };
-            mhl_paths = self.seal_mhl(&all_files, &all_hashes).await?;
+            mhl_paths = self.seal_mhl(&all_files, &all_hashes, &mut errors).await?;
         }
 
         let cleaned_sidecars = self.cleanup_appledouble_sidecars_in_destinations();
@@ -1341,7 +1345,7 @@ impl OffloadWorkflow {
         }
 
         // ── Cloud Synchronization (optional) ──
-        if self.config.cloud_config.enabled && failed_count == 0 {
+        if self.config.cloud_config.enabled && failed_count == 0 && errors.is_empty() {
             self.run_cloud_sync(&mhl_paths).await?;
         }
 
@@ -1394,18 +1398,7 @@ impl OffloadWorkflow {
             name: None,
         });
 
-        self.emit(OffloadEvent::Complete {
-            total_files,
-            total_bytes,
-            duration_secs: duration,
-            mhl_paths: mhl_paths
-                .iter()
-                .map(|p| p.to_string_lossy().into())
-                .collect(),
-            failed_files: failed_count,
-        });
-
-        Ok(OffloadResult {
+        let result = OffloadResult {
             job_id: self.config.job_id.clone(),
             success,
             total_files,
@@ -1415,7 +1408,9 @@ impl OffloadWorkflow {
             source_hashes: copy_hashes,
             mhl_paths,
             errors,
-        })
+        };
+        self.emit_completion(&result);
+        Ok(result)
     }
 
     // ── Internal: PreFlight ──────────────────────────────────────────
@@ -1442,11 +1437,14 @@ impl OffloadWorkflow {
                 // Use file_type() (lstat) instead of metadata() (stat) to avoid
                 // following symlinks, which could cause infinite loops with circular links.
                 let file_type = entry.file_type().await?;
-                let rel_path = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
+                let relative = path.strip_prefix(root)?;
+                let rel_path = relative.to_str().with_context(|| {
+                    format!(
+                        "Path cannot be represented in an MHL manifest: {:?}",
+                        relative
+                    )
+                })?;
+                let rel_path = rel_path.replace(std::path::MAIN_SEPARATOR, "/");
 
                 if mhl::should_ignore(&rel_path, &ignore_patterns) {
                     continue;
@@ -1561,22 +1559,25 @@ impl OffloadWorkflow {
     fn create_db_records(&self, files: &[SourceFile]) -> Result<()> {
         let mut source_task_map: Vec<(std::path::PathBuf, Vec<String>)> = Vec::new();
 
+        let camera_info = crate::camera::identify_camera(&self.config.source_path);
         {
-            let conn = self.db.lock().map_err(|e| anyhow::anyhow!("{}", e))?;
+            let mut connection = self.db.lock().map_err(|e| anyhow::anyhow!("{}", e))?;
+
+            // A recoverable job must include its complete task inventory.
+            let transaction = connection.transaction()?;
 
             // Serialize offload config for re-run support
             let config_json = serde_json::to_string(&self.config).ok();
 
             checkpoint::create_job(
-                &conn,
+                &transaction,
                 &self.config.job_id,
                 &self.config.job_name,
                 self.config.source_path.to_string_lossy().as_ref(),
                 config_json.as_deref(),
             )?;
 
-            let camera_info = crate::camera::identify_camera(&self.config.source_path);
-            if let Err(e) = conn.execute(
+            if let Err(e) = transaction.execute(
                 "UPDATE jobs SET camera_brand = ?1, camera_model = ?2, reel_name = ?3,
                  clip_count = ?4, first_clip = ?5, last_clip = ?6
                  WHERE id = ?7",
@@ -1600,7 +1601,7 @@ impl OffloadWorkflow {
                     let dest_file = dest_root.join(&file.rel_path);
                     let task_id = uuid::Uuid::new_v4().to_string();
                     checkpoint::insert_task(
-                        &conn,
+                        &transaction,
                         &task_id,
                         &self.config.job_id,
                         file.abs_path.to_string_lossy().as_ref(),
@@ -1613,6 +1614,7 @@ impl OffloadWorkflow {
                     source_task_map.push((file.abs_path.clone(), task_ids_for_file));
                 }
             }
+            transaction.commit()?;
         }
 
         // Extract media metadata for video files sequentially to prevent database
@@ -1622,10 +1624,17 @@ impl OffloadWorkflow {
                 "Extracting media metadata for {} video files...",
                 source_task_map.len()
             );
-            let thumb_cache = self.config.app_data_dir.join("thumbnails");
+            let thumb_cache = (!self.config.app_data_dir.as_os_str().is_empty())
+                .then(|| self.config.app_data_dir.join("thumbnails"));
+            let Some(ffprobe) = crate::camera::metadata::find_ffprobe() else {
+                return Ok(());
+            };
             for (source_path, task_ids) in &source_task_map {
-                let meta =
-                    crate::camera::metadata::probe_media_file(source_path, Some(&thumb_cache));
+                let meta = crate::camera::metadata::probe_with_ffprobe(
+                    &ffprobe,
+                    source_path,
+                    thumb_cache.as_deref(),
+                );
                 if meta.resolution.is_some()
                     || meta.codec.is_some()
                     || meta.thumbnail_path.is_some()
@@ -3983,85 +3992,145 @@ impl OffloadWorkflow {
         &self,
         files: &[SourceFile],
         source_hashes: &HashMap<String, Vec<HashResult>>,
+        errors: &mut Vec<String>,
     ) -> Result<Vec<PathBuf>> {
         let mut paths = Vec::new();
-
-        for dest_root in &self.config.dest_paths {
-            let mut file_hashes: HashMap<String, Vec<HashResult>> = HashMap::new();
-            let mut file_metadata: HashMap<String, (u64, chrono::DateTime<chrono::Utc>)> =
-                HashMap::new();
-
-            for file in files {
-                // Look up task status and actual dest_path from DB.
-                // Skipped files (user-Skip or SkipIfVerified) weren't copied in this
-                // operation and should not appear in this MHL generation.
-                let (dest_file, task_status) = {
-                    let conn = self.db.lock().map_err(|e| anyhow::anyhow!("{}", e))?;
-                    let row: Option<(String, String)> = conn
-                        .query_row(
-                            "SELECT dest_path, status FROM copy_tasks
-                             WHERE job_id = ?1 AND source_path = ?2
-                             AND dest_path LIKE ?3
-                             LIMIT 1",
-                            rusqlite::params![
-                                self.config.job_id,
-                                file.abs_path.to_string_lossy().as_ref(),
-                                format!(
-                                    "{}{}%",
-                                    dest_root.to_string_lossy(),
-                                    std::path::MAIN_SEPARATOR
-                                ),
-                            ],
-                            |row| Ok((row.get(0)?, row.get(1)?)),
-                        )
-                        .ok();
-                    match row {
-                        Some((path, status)) => (PathBuf::from(path), status),
-                        None => (dest_root.join(&file.rel_path), String::new()),
-                    }
-                };
-
-                // Skip MHL entry for tasks that were skipped (not copied this run)
-                if task_status == "skipped" {
-                    continue;
-                }
-
-                if let Some(h) = source_hashes.get(&file.rel_path) {
-                    file_hashes.insert(file.rel_path.clone(), h.clone());
-                }
-
-                let modified = tokio::fs::metadata(&dest_file)
-                    .await
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .map(chrono::DateTime::<chrono::Utc>::from)
-                    .unwrap_or_else(chrono::Utc::now);
-
-                file_metadata.insert(file.rel_path.clone(), (file.size, modified));
-            }
-
-            let mut history = mhl::load_or_create_history(dest_root).await?;
-            let mhl_config = MhlConfig::default();
-
-            match mhl::create_generation(
-                &mut history,
-                &file_hashes,
-                &file_metadata,
-                MhlProcessType::Transfer,
-                &mhl_config,
-            )
-            .await
+        let tasks = {
+            let conn = self.db.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
+            checkpoint::get_all_tasks(&conn, &self.config.job_id)?
+        };
+        for root in &self.config.dest_paths {
+            match self
+                .seal_destination(root, files, source_hashes, &tasks)
+                .await
             {
-                Ok(path) => paths.push(path),
-                Err(e) => {
+                Ok(Some(path)) => paths.push(path),
+                Ok(None) => {}
+                Err(cause) => {
+                    let reason = format!("MHL sealing failed for {}: {cause:#}", root.display());
                     self.emit(OffloadEvent::Warning {
-                        message: format!("MHL failed for {:?}: {}", dest_root, e),
+                        message: reason.clone(),
                     });
+                    errors.push(reason.clone());
+                    let conn = self.db.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
+                    let error = crate::error::DitError::MhlWriteFailed {
+                        path: root.display().to_string(),
+                        source: cause,
+                    };
+                    if let Err(e) = crate::error_log::log_raw_error(
+                        &conn,
+                        error.code(),
+                        &error.severity().to_string(),
+                        &error.category().to_string(),
+                        "workflow::seal_mhl",
+                        &reason,
+                        Some(&self.config.job_id),
+                    ) {
+                        log::warn!("Could not persist MHL error: {e}");
+                    }
                 }
             }
         }
-
         Ok(paths)
+    }
+
+    async fn seal_destination(
+        &self,
+        dest_root: &Path,
+        files: &[SourceFile],
+        source_hashes: &HashMap<String, Vec<HashResult>>,
+        tasks: &[checkpoint::CheckpointRecord],
+    ) -> Result<Option<PathBuf>> {
+        let mut file_hashes = HashMap::new();
+        let mut file_metadata = HashMap::new();
+        let mut destination_tasks = HashMap::new();
+        for task in tasks {
+            let source = Path::new(&task.source_path);
+            let relative = source.strip_prefix(&self.config.source_path)?;
+            let dest_file = Path::new(&task.dest_path);
+            // Keep Both may rename the file, while preserving its parent.
+            if dest_file.parent() == dest_root.join(relative).parent() {
+                destination_tasks.insert(source, task);
+            }
+        }
+        for file in files {
+            let task = destination_tasks
+                .get(file.abs_path.as_path())
+                .with_context(|| format!("Missing copy record for {}", file.rel_path))?;
+            let dest_file = Path::new(&task.dest_path);
+            let task_status = &task.status;
+            // Skip MHL entry for tasks that were skipped (not copied this run)
+            if task_status == "skipped" {
+                continue;
+            }
+            anyhow::ensure!(
+                task_status == checkpoint::STATUS_COMPLETED,
+                "Cannot seal {} with copy status {}",
+                file.rel_path,
+                task_status
+            );
+
+            let hashes = source_hashes
+                .get(&file.rel_path)
+                .filter(|hashes| !hashes.is_empty())
+                .with_context(|| format!("Missing MHL hashes for {}", file.rel_path))?;
+            let manifest_path = dest_file
+                .strip_prefix(dest_root)?
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            file_hashes.insert(manifest_path.clone(), hashes.clone());
+
+            let modified = tokio::fs::metadata(dest_file)
+                .await
+                .with_context(|| format!("Cannot read MHL metadata for {}", dest_file.display()))?
+                .modified()
+                .ok()
+                .map(chrono::DateTime::<chrono::Utc>::from)
+                .unwrap_or_else(chrono::Utc::now);
+
+            file_metadata.insert(manifest_path, (file.size, modified));
+        }
+
+        // A generation records the files copied in this operation. If every
+        // task at this destination was skipped there is no new generation.
+        if file_hashes.is_empty() {
+            return Ok(None);
+        }
+        let mut history = mhl::load_or_create_history(dest_root).await?;
+        mhl::create_generation(
+            &mut history,
+            &file_hashes,
+            &file_metadata,
+            MhlProcessType::Transfer,
+            &MhlConfig::default(),
+        )
+        .await
+        .map(Some)
+    }
+
+    fn emit_completion(&self, result: &OffloadResult) {
+        // A delivery failure (for example an unwritable MHL) can leave every
+        // media copy intact. Do not send a zero-failed-files success event.
+        if !result.success && result.failed_files == 0 {
+            let message = if result.errors.is_empty() {
+                "Offload has unfinished tasks".to_string()
+            } else {
+                result.errors.join("\n")
+            };
+            self.emit(OffloadEvent::Error { message });
+        } else {
+            self.emit(OffloadEvent::Complete {
+                total_files: result.total_files,
+                total_bytes: result.total_bytes,
+                duration_secs: result.duration_secs,
+                mhl_paths: result
+                    .mhl_paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect(),
+                failed_files: result.failed_files,
+            });
+        }
     }
 }
 
@@ -4093,6 +4162,70 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::path::Path;
+
+    #[test]
+    fn checkpoint_setup_commits_entire_card() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("card");
+        std::fs::create_dir(&source).unwrap();
+        let db_path = tmp.path().join("jobs.sqlite");
+        let db = Arc::new(std::sync::Mutex::new(
+            crate::db::init_database(db_path.to_str().unwrap()).unwrap(),
+        ));
+        let files = (0..1000)
+            .map(|index| {
+                let name = format!("clip-{index}.bin");
+                SourceFile {
+                    abs_path: source.join(&name),
+                    rel_path: name,
+                    size: 1024,
+                    snapshot: None,
+                }
+            })
+            .collect::<Vec<_>>();
+        for id in ["first", "second", "third", "interrupted"] {
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let config = OffloadConfig {
+                job_id: id.into(),
+                source_path: source.clone(),
+                dest_paths: vec![tmp.path().join("A"), tmp.path().join("B")],
+                ..Default::default()
+            };
+            let workflow = OffloadWorkflow::new(config, db.clone(), tx);
+            if id == "interrupted" {
+                db.lock()
+                    .unwrap()
+                    .execute_batch(
+                        "CREATE TRIGGER stop_insert BEFORE INSERT ON copy_tasks
+                     WHEN NEW.source_path LIKE '%clip-500.bin'
+                     BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;",
+                    )
+                    .unwrap();
+            }
+            let start = Instant::now();
+            let result = workflow.create_db_records(&files);
+            let conn = db.lock().unwrap();
+            let tasks: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM copy_tasks WHERE job_id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if id == "interrupted" {
+                assert!(result.is_err());
+                assert_eq!(tasks, 0);
+                assert!(checkpoint::get_job_config(&conn, id).is_err());
+            } else {
+                result.unwrap();
+                println!(
+                    "checkpoint setup, 1000 files x 2 destinations: {:?}",
+                    start.elapsed()
+                );
+                assert_eq!(tasks, 2000);
+            }
+        }
+    }
 
     /// Create an in-memory DB with the same schema as production.
     fn test_db() -> Arc<std::sync::Mutex<Connection>> {
@@ -4235,6 +4368,128 @@ mod tests {
             .filter(|e| matches!(e, OffloadEvent::PhaseChanged { .. }))
             .collect();
         assert!(phase_changes.len() >= 5); // PreFlight, SourceVerify, Copy, Verify, Seal/Complete
+    }
+
+    #[tokio::test]
+    async fn mhl_seal_failure_blocks_cloud_and_preserves_other_destinations() {
+        for resume in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let source = tmp.path().join("card");
+            let blocked = tmp.path().join("drive_1");
+            let healthy = tmp.path().join("drive%2").join("");
+            create_source_files(&source, &[("take.bin", b"camera original")]);
+            create_source_files(&blocked, &[("ascmhl", b"occupied")]);
+            let db = Arc::new(std::sync::Mutex::new(
+                crate::db::init_database(tmp.path().join("jobs.sqlite").to_str().unwrap()).unwrap(),
+            ));
+            let mut config = OffloadConfig {
+                job_id: "sealing-failure".into(),
+                source_path: source,
+                dest_paths: vec![blocked.clone(), healthy.clone()],
+                ..Default::default()
+            };
+            if resume {
+                let mut setup = config.clone();
+                setup.generate_mhl = false;
+                let (tx, _) = mpsc::unbounded_channel();
+                let first = OffloadWorkflow::new(setup, db.clone(), tx)
+                    .execute()
+                    .await
+                    .unwrap();
+                assert!(first.success, "{:?}", first.errors);
+                checkpoint::update_job_status(&db.lock().unwrap(), &config.job_id, "verifying")
+                    .unwrap();
+            }
+            config.cloud_config.enabled = true;
+            let (tx, rx) = mpsc::unbounded_channel();
+            let wf = OffloadWorkflow::new(config, db.clone(), tx);
+            let result = if resume {
+                wf.execute_resume().await
+            } else {
+                wf.execute().await
+            }
+            .unwrap();
+            assert!(!result.success);
+            assert_eq!(result.failed_files, 0);
+            assert_eq!(result.mhl_paths.len(), 1);
+            assert!(result.mhl_paths[0].starts_with(&healthy));
+            assert!(
+                mhl::verifier::verify_mhl_path(&healthy, Default::default())
+                    .unwrap()
+                    .summary
+                    .success
+            );
+            let reason = result
+                .errors
+                .iter()
+                .find(|msg| msg.contains("drive_1") && msg.contains("ascmhl"))
+                .unwrap();
+            {
+                let conn = db.lock().unwrap();
+                let status: String = conn
+                    .query_row(
+                        "SELECT status FROM jobs WHERE id=?1",
+                        [&result.job_id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(status, "completed_with_errors");
+                let persisted: String = conn
+                    .query_row(
+                        "SELECT message FROM error_log WHERE job_id=?1 AND error_code='E1502'",
+                        [&result.job_id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(persisted, *reason);
+            }
+            #[cfg(feature = "desktop")]
+            assert!(
+                matches!(crate::notify::NotifyEvent::from_offload_result(&result, "test"),
+                crate::notify::NotifyEvent::OffloadFailed { error, .. } if error.contains(reason))
+            );
+            drop(wf);
+            let events = drain_events(rx).await;
+            assert!(events.iter().any(
+                |ev| matches!(ev, OffloadEvent::Error { message } if message.contains(reason))
+            ));
+            assert!(!events.iter().any(|ev| matches!(
+                ev,
+                OffloadEvent::Complete { .. }
+                    | OffloadEvent::PhaseChanged {
+                        phase: OffloadPhase::CloudSync,
+                        ..
+                    }
+            )));
+        }
+    }
+
+    #[tokio::test]
+    async fn mhl_seal_skips_destinations_with_no_copied_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("card");
+        let dest = tmp.path().join("archive");
+        create_source_files(&source, &[("take.bin", b"original")]);
+        create_source_files(&dest, &[("take.bin", b"keep this")]);
+        let config = OffloadConfig {
+            job_id: "all-skipped".into(),
+            source_path: source,
+            dest_paths: vec![dest.clone()],
+            conflict_resolutions: HashMap::from([(
+                format!("take.bin::{}", dest.join("take.bin").display()),
+                ConflictAction::Skip,
+            )]),
+            ..Default::default()
+        };
+        let (tx, _) = mpsc::unbounded_channel();
+        let result = OffloadWorkflow::new(config, test_db(), tx)
+            .execute()
+            .await
+            .unwrap();
+        assert!(result.success, "{:?}", result.errors);
+        assert!(result.mhl_paths.is_empty());
+        assert!(!dest.join(mhl::ASCMHL_DIR_NAME).exists());
+        assert_eq!(std::fs::read(dest.join("take.bin")).unwrap(), b"keep this");
     }
 
     #[tokio::test]

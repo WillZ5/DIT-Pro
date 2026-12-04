@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { safeInvoke } from "../../utils/tauriCompat";
+import { safeInvoke, IS_NAS, pickNasPath } from "../../utils/tauriCompat";
 import { useI18n } from "../../i18n";
 import type { CommandResult, ProxyFormat, WorkflowPreset } from "../../types";
 
@@ -198,7 +198,7 @@ export function PresetsView() {
         </div>
       )}
 
-      <div className="presets-layout">
+      <div className={`presets-layout${editing ? " is-editing" : ""}`}>
         {/* Preset List */}
         <div className="preset-list">
           {presets.length === 0 ? (
@@ -213,7 +213,7 @@ export function PresetsView() {
                 onClick={() => handleEdit(p)}
               >
                 <div className="preset-card-header">
-                  <span className="preset-card-name">{p.name}</span>
+                  <button className="preset-card-name" onClick={(event) => { event.stopPropagation(); handleEdit(p); }}>{p.name}</button>
                   <div className="preset-card-badges">
                     {p.cascade && (
                       <span className="preset-badge preset-badge--cascade">
@@ -273,6 +273,7 @@ export function PresetsView() {
         {editing && (
           <div className="preset-editor">
             <h3>{isNew ? t.presets.newTitle : t.presets.editTitle}</h3>
+            {IS_NAS && <p className="preset-unavailable-notice">{t.common.nasManagedOptions}</p>}
 
             <div className="field-row">
               <label className="field-label">{t.presets.name}</label>
@@ -307,6 +308,7 @@ export function PresetsView() {
                     <input
                       type="checkbox"
                       checked={editing.hashAlgorithms.includes(algo.id)}
+                      disabled={IS_NAS}
                       onChange={() => toggleAlgo(algo.id)}
                     />
                     <span className="algo-name">{algo.label}</span>
@@ -322,6 +324,7 @@ export function PresetsView() {
                   type="checkbox"
                   className="toggle-input"
                   checked={editing.sourceVerify}
+                  disabled={IS_NAS}
                   onChange={(e) => updateField("sourceVerify", e.target.checked)}
                 />
                 <span className="toggle-switch" />
@@ -333,6 +336,7 @@ export function PresetsView() {
                   type="checkbox"
                   className="toggle-input"
                   checked={editing.postVerify}
+                  disabled={IS_NAS}
                   onChange={(e) => updateField("postVerify", e.target.checked)}
                 />
                 <span className="toggle-switch" />
@@ -344,6 +348,7 @@ export function PresetsView() {
                   type="checkbox"
                   className="toggle-input"
                   checked={editing.generateMhl}
+                  disabled={IS_NAS}
                   onChange={(e) => updateField("generateMhl", e.target.checked)}
                 />
                 <span className="toggle-switch" />
@@ -355,6 +360,7 @@ export function PresetsView() {
                   type="checkbox"
                   className="toggle-input"
                   checked={editing.cascade}
+                  disabled={IS_NAS}
                   onChange={(e) => updateField("cascade", e.target.checked)}
                 />
                 <span className="toggle-switch" />
@@ -366,6 +372,7 @@ export function PresetsView() {
                   type="checkbox"
                   className="toggle-input"
                   checked={editing.generateProxies}
+                  disabled={IS_NAS}
                   onChange={(e) => updateField("generateProxies", e.target.checked)}
                 />
                 <span className="toggle-switch" />
@@ -377,6 +384,7 @@ export function PresetsView() {
                   type="checkbox"
                   className="toggle-input"
                   checked={editing.autoExportReport}
+                  disabled={IS_NAS}
                   onChange={(e) => updateField("autoExportReport", e.target.checked)}
                 />
                 <span className="toggle-switch" />
@@ -423,6 +431,7 @@ export function PresetsView() {
                 <select
                   className="settings-select"
                   value={editing.bufferSize}
+                  disabled={IS_NAS}
                   onChange={(e) =>
                     updateField("bufferSize", Number(e.target.value))
                   }
@@ -439,6 +448,7 @@ export function PresetsView() {
                 <select
                   className="settings-select"
                   value={editing.maxRetries}
+                  disabled={IS_NAS}
                   onChange={(e) =>
                     updateField("maxRetries", Number(e.target.value))
                   }
@@ -472,10 +482,16 @@ export function PresetsView() {
                 <button
                   className="btn-secondary btn-sm"
                   onClick={async () => {
-                    const { open } = await import("@tauri-apps/plugin-dialog");
-                    const selected = await open({ directory: true, title: t.presets.defaultDestinations });
-                    if (selected) {
-                      updateField("defaultDestPaths", [...editing.defaultDestPaths, selected as string]);
+                    try {
+                      const title = t.presets.defaultDestinations;
+                      const selected = IS_NAS
+                        ? await pickNasPath("destination", { title })
+                        : await (await import("@tauri-apps/plugin-dialog")).open({ directory: true, title });
+                      if (typeof selected === "string" && !editing.defaultDestPaths.includes(selected)) {
+                        updateField("defaultDestPaths", [...editing.defaultDestPaths, selected]);
+                      }
+                    } catch (err) {
+                      setError(String(err));
                     }
                   }}
                 >

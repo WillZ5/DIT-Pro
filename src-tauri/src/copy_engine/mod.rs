@@ -158,7 +158,8 @@ pub async fn check_available_space(dest_path: &Path, required_bytes: u64) -> Res
                 } else {
                     stat.f_bsize
                 };
-                let available = stat.f_bavail as u64 * block_size;
+                let available = u64::try_from(u128::from(stat.f_bavail) * u128::from(block_size))
+                    .unwrap_or(u64::MAX);
                 if available < required_bytes {
                     bail!(
                         "Insufficient space on {:?}: {} available, {} required",

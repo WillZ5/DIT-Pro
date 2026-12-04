@@ -21,6 +21,12 @@ Version format: [Semantic Versioning](https://semver.org/) `MAJOR.MINOR.PATCH[-p
 | v1.0.0-beta.2 | State management overhaul + backend hardening | Done |
 | v1.0.0-beta.3 | Serialization fix + speed chart + rename to DIT Pro | **Current** |
 
+## v2.0.0
+
+- Shared offload interface on macOS, Windows, and Docker.
+- NAS mounted-directory selection, workflow presets, dual-destination offload, per-file progress, and verified-file recovery after a container restart.
+- Official-only desktop update checks and same-origin installer fallback on the website.
+
 ---
 
 ## v1.0.0-beta.3 (2026-02-27)

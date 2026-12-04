@@ -6,7 +6,7 @@ This document defines versioning, GitHub Release copy, installer naming, and AI 
 
 ## Version Rules
 
-DIT Pro uses semantic versioning for published versions:
+DIT Pro uses semantic versioning for releases and internal test builds:
 
 ```text
 MAJOR.MINOR.PATCH[-prerelease]
@@ -129,9 +129,11 @@ Vercel website fallback asset names:
 `website/software/` is the mainland China download fallback directory, not cleanup junk. When updating installers, update:
 
 - The matching DMG/EXE files.
-- `website/software/latest.json` or `website/software/latest-beta.json`.
+- `website/software/latest.json` and `website/software/latest-beta.json`.
 - GitHub Release asset URLs.
 - Vercel fallback URLs.
+
+Public downloads and all desktop update checks use the latest official release. Keep the public homepage, its `ditpro-stable-version` metadata, and `website/software/latest.json` on the same tag. Mirror the official manifest to `website/software/latest-beta.json` for previously installed prerelease builds. Keep RC installers in internal testing. Verify the GitHub and Vercel copies of each official installer have identical SHA-256 hashes.
 
 ## AI Agent Update Checklist
 

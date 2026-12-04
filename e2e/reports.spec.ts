@@ -72,6 +72,28 @@ test.describe("Reports View", () => {
     }
   });
 
+  test("exports day and job reports into the configured folder in the chosen format", async ({ appPage: page }) => {
+    await page.locator(navItem("Settings")).click();
+    await page.getByPlaceholder("/path/to/reports").fill("/reports/day 12/");
+    await page.getByText("Choose location before each export", { exact: true }).click();
+    await page.getByText("Choose format before each export", { exact: true }).click();
+    await page.getByRole("button", { name: "Save Settings" }).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await page.locator(navItem("Reports")).click();
+    const date = await page.getByRole("combobox", { name: "Select a date" }).inputValue();
+    const dayExport = page.getByRole("button", { name: "Export Report", exact: true });
+    await dayExport.click();
+    const format = page.getByRole("dialog", { name: "Choose Format" });
+    await format.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator(".success-banner")).toHaveCount(0);
+    await dayExport.click();
+    await format.getByRole("button", { name: "TXT" }).click();
+    await expect(page.locator(".success-banner")).toContainText(`/reports/day 12/dit-day-report-${date}.txt`);
+    await page.getByRole("button", { name: "Export", exact: true }).first().click();
+    await format.getByRole("button", { name: "HTML" }).click();
+    await expect(page.locator(".success-banner")).toContainText("/reports/day 12/dit-job-report-job-001.html");
+  });
+
   test("report shows file hash values when detail expanded", async ({ appPage: page }) => {
     // Look for hash elements or expand a detail view
     const hashElements = page.locator(".hash-copy, .hash-value, code");

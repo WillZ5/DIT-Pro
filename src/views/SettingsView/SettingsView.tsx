@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { safeInvoke, isTauri } from "../../utils/tauriCompat";
+import { safeInvoke, isTauri, IS_NAS } from "../../utils/tauriCompat";
 import { useI18n, type Locale } from "../../i18n";
 import { SystemLog } from "../../components/SystemLog";
 import { playChime, type ChimeEvent } from "../../utils/audioChimes";
@@ -47,9 +47,11 @@ export function SettingsView() {
       const result = await safeInvoke<CommandResult<AppSettings>>("get_settings");
       if (result.success && result.data) {
         setSettings(result.data);
+      } else if (result.error) {
+        setError(result.error);
       }
     } catch (err) {
-      console.error("Failed to load settings:", err);
+      setError(String(err));
     }
   }, []);
 
@@ -67,7 +69,8 @@ export function SettingsView() {
         settings,
       });
       if (result.success) {
-        if (smtpPassword) {
+        if (IS_NAS) window.dispatchEvent(new CustomEvent("dit-sound-settings", { detail: settings.sound }));
+        if (!IS_NAS && smtpPassword) {
           const passwordResult = await safeInvoke<CommandResult<boolean>>("save_smtp_password", {
             password: smtpPassword,
           });
@@ -105,6 +108,7 @@ export function SettingsView() {
       const result = await safeInvoke<CommandResult<AppSettings>>("reset_settings");
       if (result.success && result.data) {
         setSettings(result.data);
+        if (IS_NAS) window.dispatchEvent(new CustomEvent("dit-sound-settings", { detail: result.data.sound }));
         setSmtpPassword("");
         setShowResetConfirm(false);
         setSaved(true);
@@ -280,19 +284,19 @@ export function SettingsView() {
 
   if (!settings) {
     return (
-      <div className="settings-view">
+      <div className="settings-view app-settings-view">
         <div className="view-header">
           <h2>{t.settings.title}</h2>
         </div>
         <div className="empty-state">
-          <p>{t.settings.loadingSettings}</p>
+          {error ? <p role="alert">{error}</p> : <p>{t.settings.loadingSettings}</p>}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="settings-view">
+    <div className="settings-view app-settings-view">
       <div className="view-header">
         <h2>{t.settings.title}</h2>
         <div className="settings-actions">
@@ -346,6 +350,7 @@ export function SettingsView() {
         </div>
       )}
 
+      {IS_NAS && <p className="preset-unavailable-notice">{t.common.nasManagedSettings}</p>}
       <div className="settings-sections">
         {/* Language */}
         <section className="settings-section">
@@ -383,6 +388,7 @@ export function SettingsView() {
                 {t.settings.sourceVerifyDesc}
               </span>
               <input
+                disabled={IS_NAS}
                 type="checkbox"
                 className="toggle-input"
                 checked={settings.offload.sourceVerify}
@@ -397,6 +403,7 @@ export function SettingsView() {
                 {t.settings.postVerifyDesc}
               </span>
               <input
+                disabled={IS_NAS}
                 type="checkbox"
                 className="toggle-input"
                 checked={settings.offload.postVerify}
@@ -411,6 +418,7 @@ export function SettingsView() {
                 {t.settings.generateMhlDesc}
               </span>
               <input
+                disabled={IS_NAS}
                 type="checkbox"
                 className="toggle-input"
                 checked={settings.offload.generateMhl}
@@ -425,6 +433,7 @@ export function SettingsView() {
                 {t.settings.cascadeDesc}
               </span>
               <input
+                disabled={IS_NAS}
                 type="checkbox"
                 className="toggle-input"
                 checked={settings.offload.cascade}
@@ -447,6 +456,7 @@ export function SettingsView() {
                       className={`algo-chip ${selected ? "algo-chip--active" : ""}`}
                     >
                       <input
+                        disabled={IS_NAS}
                         type="checkbox"
                         checked={selected}
                         onChange={() => toggleDefaultAlgorithm(algo.id)}
@@ -472,6 +482,7 @@ export function SettingsView() {
                       className={`algo-chip ${settings.offload.cascadeStrategy === opt.id ? "algo-chip--active" : ""}`}
                     >
                       <input
+                        disabled={IS_NAS}
                         type="radio"
                         name="cascadeStrategy"
                         checked={settings.offload.cascadeStrategy === opt.id}
@@ -488,6 +499,7 @@ export function SettingsView() {
               <span className="toggle-label">{t.settings.bufferSize}</span>
               <span className="toggle-desc">{t.settings.bufferSizeDesc}</span>
               <select
+                disabled={IS_NAS}
                 className="settings-select"
                 value={settings.offload.bufferSize}
                 onChange={(e) => updateOffload("bufferSize", Number(e.target.value))}
@@ -504,6 +516,7 @@ export function SettingsView() {
               <span className="toggle-label">{t.settings.maxRetries}</span>
               <span className="toggle-desc">{t.settings.maxRetriesDesc}</span>
               <select
+                disabled={IS_NAS}
                 className="settings-select"
                 value={settings.offload.maxRetries}
                 onChange={(e) => updateOffload("maxRetries", Number(e.target.value))}
@@ -537,6 +550,7 @@ export function SettingsView() {
                     <span className="io-device-desc">{dt.desc}</span>
                   </span>
                   <input
+                    disabled={IS_NAS}
                     type="number"
                     className="settings-number"
                     min={1}
@@ -547,6 +561,7 @@ export function SettingsView() {
                     }
                   />
                   <input
+                    disabled={IS_NAS}
                     type="number"
                     className="settings-number"
                     min={1}
@@ -565,7 +580,7 @@ export function SettingsView() {
         {/* Report Export */}
         <section className="settings-section">
           <h3>{t.settings.reportTitle}</h3>
-          <p>{t.settings.reportDesc}</p>
+          <p>{IS_NAS ? t.common.nasBrowserDownload : t.settings.reportDesc}</p>
           <div className="settings-grid">
             <div className="field-row">
               <label className="field-label">{t.settings.defaultExportPath}</label>
@@ -573,11 +588,12 @@ export function SettingsView() {
                 <input
                   type="text"
                   className="settings-input"
-                  value={settings.report.defaultExportPath}
+                  disabled={IS_NAS}
+                  value={IS_NAS ? "" : settings.report.defaultExportPath}
                   onChange={(e) => updateReport("defaultExportPath", e.target.value)}
-                  placeholder="/path/to/reports"
+                  placeholder={IS_NAS ? undefined : "/path/to/reports"}
                 />
-                <button className="btn-secondary" onClick={handleBrowseExportPath}>
+                <button className="btn-secondary" disabled={IS_NAS} onClick={handleBrowseExportPath}>
                   {t.common.browse}
                 </button>
               </div>
@@ -608,7 +624,8 @@ export function SettingsView() {
               <input
                 type="checkbox"
                 className="toggle-input"
-                checked={settings.report.askPathEachTime}
+                disabled={IS_NAS}
+                checked={!IS_NAS && settings.report.askPathEachTime}
                 onChange={(e) => updateReport("askPathEachTime", e.target.checked)}
               />
               <span className="toggle-switch" />
@@ -627,13 +644,14 @@ export function SettingsView() {
           </div>
 
           {/* Clear Logs */}
-          <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid #27272a" }}>
-            <h4 style={{ margin: "0 0 4px", fontSize: 13, color: "#a1a1aa" }}>{t.settings.clearLogs}</h4>
-            <p style={{ margin: "0 0 8px", fontSize: 12, color: "#71717a" }}>{t.settings.clearLogsDesc}</p>
+          <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--border-subtle)" }}>
+            <h4 style={{ margin: "0 0 4px", fontSize: 13, color: "var(--color-text)" }}>{t.settings.clearLogs}</h4>
+            <p style={{ margin: "0 0 10px", fontSize: 12, color: "var(--color-faint)" }}>{t.settings.clearLogsDesc}</p>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ fontSize: 12, color: "#a1a1aa" }}>{t.settings.clearLogsDays}:</span>
+              <span style={{ fontSize: 12, color: "var(--color-muted)" }}>{t.settings.clearLogsDays}:</span>
               <select
                 className="settings-select"
+                disabled={IS_NAS}
                 value={clearLogsDays}
                 onChange={(e) => setClearLogsDays(Number(e.target.value))}
                 style={{ width: 80 }}
@@ -645,12 +663,12 @@ export function SettingsView() {
                 <option value={90}>90</option>
               </select>
               {!showClearConfirm ? (
-                <button className="btn-secondary btn-sm" onClick={() => setShowClearConfirm(true)}>
+                <button className="btn-secondary btn-sm" disabled={IS_NAS} onClick={() => setShowClearConfirm(true)}>
                   {t.settings.clearLogsBtn}
                 </button>
               ) : (
                 <>
-                  <span style={{ fontSize: 12, color: "#ef4444" }}>{t.settings.clearLogsConfirm}</span>
+                  <span style={{ fontSize: 12, color: "var(--color-danger)" }}>{t.settings.clearLogsConfirm}</span>
                   <button
                     className="btn-confirm-terminate"
                     style={{ fontSize: 11, padding: "3px 10px" }}
@@ -677,6 +695,7 @@ export function SettingsView() {
             <span className="toggle-label">{t.settings.enableEmail}</span>
             <span className="toggle-desc">{t.settings.enableEmailDesc}</span>
             <input
+              disabled={IS_NAS}
               type="checkbox"
               className="toggle-input"
               checked={settings.email.enabled}
@@ -690,6 +709,7 @@ export function SettingsView() {
               <div className="field-row">
                 <label className="field-label">{t.settings.smtpHost}</label>
                 <input
+                  disabled={IS_NAS}
                   type="text"
                   className="settings-input"
                   placeholder="smtp.gmail.com"
@@ -701,6 +721,7 @@ export function SettingsView() {
                 <div className="field-row">
                   <label className="field-label">{t.settings.port}</label>
                   <input
+                    disabled={IS_NAS}
                     type="number"
                     className="settings-number"
                     value={settings.email.smtpPort}
@@ -710,6 +731,7 @@ export function SettingsView() {
                 <label className="toggle-row-compact">
                   <span>{t.settings.tls}</span>
                   <input
+                    disabled={IS_NAS}
                     type="checkbox"
                     className="toggle-input"
                     checked={settings.email.useTls}
@@ -721,6 +743,7 @@ export function SettingsView() {
               <div className="field-row">
                 <label className="field-label">{t.settings.username}</label>
                 <input
+                  disabled={IS_NAS}
                   type="text"
                   className="settings-input"
                   placeholder="user@gmail.com"
@@ -731,6 +754,7 @@ export function SettingsView() {
               <div className="field-row">
                 <label className="field-label">{t.settings.smtpPassword}</label>
                 <input
+                  disabled={IS_NAS}
                   type="password"
                   className="settings-input"
                   placeholder={
@@ -745,6 +769,7 @@ export function SettingsView() {
               <div className="field-row">
                 <label className="field-label">{t.settings.fromAddress}</label>
                 <input
+                  disabled={IS_NAS}
                   type="email"
                   className="settings-input"
                   placeholder="dit-pro@studio.com"
@@ -755,6 +780,7 @@ export function SettingsView() {
               <div className="field-row">
                 <label className="field-label">{t.settings.toAddress}</label>
                 <input
+                  disabled={IS_NAS}
                   type="email"
                   className="settings-input"
                   placeholder="team@studio.com"
@@ -796,7 +822,7 @@ export function SettingsView() {
                     onChange={(e) => updateSound("volume", Number(e.target.value) / 100)}
                     style={{ flex: 1 }}
                   />
-                  <span style={{ fontSize: 12, color: "#a1a1aa", minWidth: 36, textAlign: "right" }}>
+                  <span style={{ fontSize: 12, color: "var(--color-muted)", minWidth: 36, textAlign: "right" }}>
                     {Math.round(settings.sound.volume * 100)}%
                   </span>
                 </div>
@@ -842,6 +868,7 @@ export function SettingsView() {
             <span className="toggle-label">{t.settings.notificationEnabled}</span>
             <span className="toggle-desc">{t.settings.notificationEnabledDesc}</span>
             <input
+              disabled={IS_NAS}
               type="checkbox"
               className="toggle-input"
               checked={settings.notification.enabled}
@@ -854,6 +881,7 @@ export function SettingsView() {
             <div className="settings-grid">
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
                 <button
+                  disabled={IS_NAS}
                   className="btn-secondary btn-sm"
                   onClick={async () => {
                     const granted = await initNotifications();
@@ -862,7 +890,7 @@ export function SettingsView() {
                 >
                   {t.settings.notificationPermission}
                 </button>
-                <span style={{ fontSize: 12, color: notifPermission ? "#4caf50" : "#ef4444" }}>
+                <span style={{ fontSize: 12, color: notifPermission ? "var(--color-success)" : "var(--color-danger)" }}>
                   {notifPermission === null ? "—" : notifPermission ? t.settings.notificationGranted : t.settings.notificationDenied}
                 </span>
               </div>
@@ -876,6 +904,7 @@ export function SettingsView() {
                   <span className="toggle-label">{item.label}</span>
                   <span className="toggle-desc">{item.desc}</span>
                   <input
+                    disabled={IS_NAS}
                     type="checkbox"
                     className="toggle-input"
                     checked={settings.notification[item.key]}
@@ -898,6 +927,7 @@ export function SettingsView() {
               <label className="settings-toggle">
                 <span className="toggle-label">{t.settings.cloudEnabled}</span>
                 <input
+                  disabled={IS_NAS}
                   type="checkbox"
                   className="toggle-input"
                   checked={settings.cloud.enabled}
@@ -911,6 +941,7 @@ export function SettingsView() {
                   <div className="form-group" style={{ marginTop: 16 }}>
                     <label>{t.settings.cloudProvider}</label>
                     <select
+                      disabled={IS_NAS}
                       value={settings.cloud.provider.type}
                       onChange={(e) => {
                         const type = e.target.value as "s3" | "webdav";
@@ -930,42 +961,42 @@ export function SettingsView() {
                     <div className="proxy-settings-grid" style={{ gridTemplateColumns: "1fr 1fr", background: "none", padding: 0 }}>
                       <div className="form-group">
                         <label>{t.settings.cloudEndpoint}</label>
-                        <input type="text" value={(settings.cloud.provider as { endpoint: string }).endpoint || ""} onChange={(e) => updateCloudProvider("endpoint", e.target.value)} placeholder="https://oss-cn-hangzhou.aliyuncs.com" />
+                        <input disabled={IS_NAS} type="text" value={(settings.cloud.provider as { endpoint: string }).endpoint || ""} onChange={(e) => updateCloudProvider("endpoint", e.target.value)} placeholder="https://oss-cn-hangzhou.aliyuncs.com" />
                       </div>
                       <div className="form-group">
                         <label>{t.settings.cloudRegion}</label>
-                        <input type="text" value={(settings.cloud.provider as { region: string }).region || ""} onChange={(e) => updateCloudProvider("region", e.target.value)} placeholder="cn-hangzhou" />
+                        <input disabled={IS_NAS} type="text" value={(settings.cloud.provider as { region: string }).region || ""} onChange={(e) => updateCloudProvider("region", e.target.value)} placeholder="cn-hangzhou" />
                       </div>
                       <div className="form-group">
                         <label>{t.settings.cloudBucket}</label>
-                        <input type="text" value={(settings.cloud.provider as { bucket: string }).bucket || ""} onChange={(e) => updateCloudProvider("bucket", e.target.value)} />
+                        <input disabled={IS_NAS} type="text" value={(settings.cloud.provider as { bucket: string }).bucket || ""} onChange={(e) => updateCloudProvider("bucket", e.target.value)} />
                       </div>
                       <div className="form-group">
                         <label>{t.settings.cloudAccessKey}</label>
-                        <input type="text" value={(settings.cloud.provider as { accessKey: string }).accessKey || ""} onChange={(e) => updateCloudProvider("accessKey", e.target.value)} />
+                        <input disabled={IS_NAS} type="text" value={(settings.cloud.provider as { accessKey: string }).accessKey || ""} onChange={(e) => updateCloudProvider("accessKey", e.target.value)} />
                       </div>
                       <div className="form-group">
                         <label>{t.settings.cloudSecretKey}</label>
-                        <input type="password" value={(settings.cloud.provider as { secretKey: string }).secretKey || ""} onChange={(e) => updateCloudProvider("secretKey", e.target.value)} />
+                        <input disabled={IS_NAS} type="password" value={(settings.cloud.provider as { secretKey: string }).secretKey || ""} onChange={(e) => updateCloudProvider("secretKey", e.target.value)} />
                       </div>
                     </div>
                   ) : (
                     <div className="proxy-settings-grid" style={{ gridTemplateColumns: "1fr 1fr", background: "none", padding: 0 }}>
                       <div className="form-group">
                         <label>{t.settings.cloudEndpoint}</label>
-                        <input type="text" value={(settings.cloud.provider as { endpoint: string }).endpoint || ""} onChange={(e) => updateCloudProvider("endpoint", e.target.value)} placeholder="http://192.168.1.100:5244/dav" />
+                        <input disabled={IS_NAS} type="text" value={(settings.cloud.provider as { endpoint: string }).endpoint || ""} onChange={(e) => updateCloudProvider("endpoint", e.target.value)} placeholder="http://192.168.1.100:5244/dav" />
                       </div>
                       <div className="form-group">
                         <label>{t.settings.cloudUsername}</label>
-                        <input type="text" value={(settings.cloud.provider as { username: string }).username || ""} onChange={(e) => updateCloudProvider("username", e.target.value)} />
+                        <input disabled={IS_NAS} type="text" value={(settings.cloud.provider as { username: string }).username || ""} onChange={(e) => updateCloudProvider("username", e.target.value)} />
                       </div>
                       <div className="form-group">
                         <label>{t.settings.cloudPassword}</label>
-                        <input type="password" value={(settings.cloud.provider as { password: string }).password || ""} onChange={(e) => updateCloudProvider("password", e.target.value)} />
+                        <input disabled={IS_NAS} type="password" value={(settings.cloud.provider as { password: string }).password || ""} onChange={(e) => updateCloudProvider("password", e.target.value)} />
                       </div>
                       <div className="form-group">
                         <label>{t.settings.cloudRoot}</label>
-                        <input type="text" value={(settings.cloud.provider as { root: string }).root || ""} onChange={(e) => updateCloudProvider("root", e.target.value)} placeholder="/DIT_Pro" />
+                        <input disabled={IS_NAS} type="text" value={(settings.cloud.provider as { root: string }).root || ""} onChange={(e) => updateCloudProvider("root", e.target.value)} placeholder="/DIT_Pro" />
                       </div>
                     </div>
                   )}
@@ -974,6 +1005,7 @@ export function SettingsView() {
                     <label className="settings-toggle" style={{ marginBottom: 12 }}>
                       <span className="toggle-label">{t.settings.cloudSyncProxies}</span>
                       <input
+                        disabled={IS_NAS}
                         type="checkbox"
                         className="toggle-input"
                         checked={settings.cloud.syncProxies}
@@ -981,11 +1013,11 @@ export function SettingsView() {
                       />
                       <span className="toggle-switch" />
                     </label>
-                    <button className="btn-secondary" onClick={testCloudConnection} disabled={testingCloud}>
+                    <button className="btn-secondary" onClick={testCloudConnection} disabled={IS_NAS || testingCloud}>
                       {testingCloud ? "Testing..." : t.settings.cloudTestConnection}
                     </button>
                     {cloudTestResult && (
-                      <span style={{ marginLeft: 12, fontSize: 12, color: cloudTestResult.success ? "#22c55e" : "#ef4444" }}>
+                      <span style={{ marginLeft: 12, fontSize: 12, color: cloudTestResult.success ? "var(--color-success)" : "var(--color-danger)" }}>
                         {cloudTestResult.message}
                       </span>
                     )}
@@ -1002,7 +1034,7 @@ export function SettingsView() {
           <p className="section-desc">{t.settings.diagnosticsDesc}</p>
           <button
             className="btn-secondary"
-            disabled={exportingBundle}
+            disabled={IS_NAS || exportingBundle}
             onClick={async () => {
               setExportingBundle(true);
               setBundlePath(null);
@@ -1022,7 +1054,7 @@ export function SettingsView() {
             {exportingBundle ? t.settings.exportingBundle : t.settings.exportDebugBundle}
           </button>
           {bundlePath && (
-            <p className="bundle-path" style={{ marginTop: 8, fontSize: 13, color: "#9ca3af" }}>
+            <p className="bundle-path" style={{ marginTop: 8, fontSize: 13, color: "var(--color-muted)" }}>
               {t.settings.bundleSavedTo} <code>{bundlePath}</code>
             </p>
           )}
@@ -1032,7 +1064,7 @@ export function SettingsView() {
         <section className="settings-section">
           <h3 className="section-title">{t.systemLog.title}</h3>
           <p className="section-desc">{t.systemLog.desc}</p>
-          <SystemLog />
+          {IS_NAS ? <p>{t.common.nasManagedSettings}</p> : <SystemLog />}
         </section>
       </div>
     </div>

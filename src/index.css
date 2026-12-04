@@ -1,13 +1,98 @@
-/* DIT Pro — Global Styles */
+/* DIT Pro — Global Design Tokens & Base Styles */
 
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
-    system-ui, sans-serif;
+  /* Canvas & Neutral Ground (Gemini dark obsidian) */
+  --color-bg: #0c0d10;
+  --color-bg-soft: #111318;
+
+  /* Frosted Glass Surfaces (Apple macOS vibrancy) */
+  --surface-sidebar: rgba(19, 21, 26, 0.68);
+  --surface-glass: rgba(28, 31, 39, 0.48);
+  --surface-glass-hover: rgba(38, 42, 52, 0.58);
+  --surface-glass-active: rgba(168, 199, 250, 0.065);
+  --surface-glass-elevated: rgba(29, 32, 41, 0.78);
+  --surface-subtle: rgba(255, 255, 255, 0.032);
+  --surface-control: rgba(255, 255, 255, 0.055);
+  --surface-control-hover: rgba(255, 255, 255, 0.105);
+  --surface-control-active: rgba(255, 255, 255, 0.04);
+  --surface-input: rgba(0, 0, 0, 0.24);
+  --surface-input-hover: rgba(0, 0, 0, 0.30);
+
+  /* Compatibility aliases */
+  --color-card: var(--surface-glass);
+  --color-raised: var(--surface-subtle);
+  --color-line: var(--border-hairline);
+
+  /* Hairline Borders & Natural Overhead Specular Light */
+  --border-hairline: rgba(255, 255, 255, 0.085);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-elevated: rgba(255, 255, 255, 0.13);
+
+  --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --specular-hover: inset 0 1px 0 rgba(255, 255, 255, 0.13);
+  --specular-elevated: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  --specular-control: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+
+  --shadow-glass: 0 1px 2px rgba(0, 0, 0, 0.22), 0 12px 32px -18px rgba(0, 0, 0, 0.52);
+  --shadow-elevated: 0 24px 64px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.30);
+
+  --blur-glass: blur(26px) saturate(155%);
+  --blur-sidebar: blur(32px) saturate(160%);
+  --blur-elevated: blur(40px) saturate(175%);
+
+  /* Text Hierarchy */
+  --color-text: #eef0f4;
+  --color-text-strong: #ffffff;
+  --color-muted: #9da3b0;
+  --color-faint: #7d8494;
+
+  /* Accent & Restrained Semantic Palette (Gemini dark mode) */
+  --color-brand: #a8c7fa;
+  --color-brand-hover: #bed6fc;
+  --color-brand-active: #90b8f8;
+  --color-brand-ink: #0a192f;
+  --color-brand-bright: #a8c7fa;
+  --color-brand-tint: rgba(168, 199, 250, 0.12);
+  --color-brand-border: rgba(168, 199, 250, 0.24);
+  --color-brand-ring: rgba(168, 199, 250, 0.22);
+  --color-switch-on: #5b93f5;
+
+  --color-success: #81c995;
+  --color-green: #81c995;
+  --color-success-tint: rgba(129, 201, 149, 0.11);
+  --color-success-border: rgba(129, 201, 149, 0.20);
+
+  --color-warning: #f0c987;
+  --color-warning-tint: rgba(240, 201, 135, 0.11);
+  --color-warning-border: rgba(240, 201, 135, 0.20);
+
+  --color-danger: #f28b82;
+  --color-danger-tint: rgba(242, 139, 130, 0.11);
+  --color-danger-border: rgba(242, 139, 130, 0.22);
+
+  --color-purple: #c58af9;
+  --color-purple-tint: rgba(197, 138, 249, 0.11);
+  --color-purple-border: rgba(197, 138, 249, 0.20);
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 999px;
+
+  /* Typography */
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Google Sans", Inter, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  font-family: var(--font-display);
   line-height: 1.5;
   font-weight: 400;
   color-scheme: dark;
-  color: #e0e0e0;
-  background-color: #0a0a0a;
+  color: var(--color-text);
+  background: var(--color-bg);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -22,6 +107,8 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  background: var(--color-bg);
+  color: var(--color-text);
 }
 
 #root {
@@ -29,9 +116,10 @@ body {
   height: 100vh;
 }
 
-/* Scrollbar */
+/* Scrollbar — subtle macOS-inspired translucent thumb */
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -39,10 +127,31 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #333;
-  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.13);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #555;
+  background: rgba(255, 255, 255, 0.24);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

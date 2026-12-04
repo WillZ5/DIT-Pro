@@ -10,28 +10,9 @@ import type {
 
 // ─── Severity badge colors ────────────────────────────────────────────────
 
-const SEVERITY_COLORS: Record<string, string> = {
-  critical: "#ef4444",
-  error: "#f97316",
-  warning: "#eab308",
-  info: "#3b82f6",
-};
-
 function SeverityBadge({ severity, label }: { severity: string; label: string }) {
-  const bg = SEVERITY_COLORS[severity] || "#6b7280";
   return (
-    <span
-      style={{
-        background: bg,
-        color: "#fff",
-        padding: "2px 8px",
-        borderRadius: "4px",
-        fontSize: "11px",
-        fontWeight: 600,
-        textTransform: "uppercase",
-        letterSpacing: "0.5px",
-      }}
-    >
+    <span className={`severity-badge severity-badge--${severity}`}>
       {label}
     </span>
   );

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>DIT Pro NAS</title>
+  <link rel="icon" type="image/svg+xml" href="/dit-pro.svg">
+  <link rel="stylesheet" href="/design.css">
+  <link rel="stylesheet" href="/console.css">
+  <script type="module" src="/console.js"></script>
+</head>
+<body>
+  <header id="top-bar">
+    <div class="brand"><img class="brand-mark" src="/dit-pro.svg" alt="" width="24" height="24"><strong>DIT Pro</strong><span class="product">NAS</span></div>
+    <button type="button" id="language" aria-label="Language / 语言">English</button>
+  </header>
+  <main>
+    <p id="message" role="status"></p>
+    <form id="login" class="panel">
+      <h1 data-i18n="title">转储工作台</h1>
+      <label for="token" data-i18n="token">访问令牌</label>
+      <input id="token" type="password" required autocomplete="current-password" spellcheck="false">
+      <button class="primary" data-i18n="connect">连接工作台</button>
+    </form>
+    <div id="workspace" hidden>
+      <nav class="workspace-nav" data-i18n-label="navigation">
+        <div class="nav-links">
+          <button type="button" data-page="tasks" data-i18n="tasks" aria-current="page">任务</button>
+          <button type="button" data-page="volumes" data-i18n="volumes">存储卷</button>
+          <button type="button" data-page="presets" data-i18n="presets">工作流预设</button>
+        </div>
+        <button type="button" id="disconnect" data-i18n="disconnect">断开工作台</button>
+      </nav>
+      <section data-view="tasks" aria-labelledby="tasks-heading">
+        <div class="view-heading">
+          <h1 id="tasks-heading" data-i18n="tasks" tabindex="-1">任务</h1>
+          <div class="row-actions">
+            <button type="button" id="refresh" data-i18n="refresh">刷新</button>
+            <button type="button" id="new-task" class="primary" data-i18n="newTask">新建拷卡任务</button>
+          </div>
+        </div>
+        <form id="offload" class="transfer-editor" aria-labelledby="offload-heading" hidden>
+          <div class="view-heading">
+            <h2 id="offload-heading" data-i18n="newTask" tabindex="-1">新建拷卡任务</h2>
+            <button type="button" id="close-task" data-i18n="close">关闭</button>
+          </div>
+          <div class="form-line">
+            <div>
+              <label for="task-name" data-i18n="taskName">任务名称</label>
+              <input id="task-name" maxlength="100" autocomplete="off" data-i18n-placeholder="taskNameHint">
+            </div>
+            <div>
+              <label for="task-preset" data-i18n="presets">工作流预设</label>
+              <select id="task-preset"><option value="" data-i18n="noPreset">不使用预设</option></select>
+            </div>
+          </div>
+          <div class="transfer-columns">
+            <section id="source-picker" class="directory-pick" data-role="source"></section>
+            <section id="destination-picker" class="directory-pick" data-role="destination"></section>
+          </div>
+          <p id="destination-warning" class="destination-warning" data-i18n="sameVolume" role="status" hidden>两个或更多目标在同一存储卷上。这些副本无法应对整卷故障。</p>
+          <div class="form-actions">
+            <p class="verify-note" data-i18n="verifyNote">逐目标回读校验 · XXH64、SHA-256、ASC MHL</p>
+            <button type="submit" id="start" class="primary" data-i18n="offload" disabled>开始转储</button>
+          </div>
+        </form>
+        <p id="empty" data-i18n="empty">暂无转储记录。</p>
+        <ol id="jobs" data-i18n-label="history"></ol>
+      </section>
+      <section data-view="volumes" aria-labelledby="volumes-heading" hidden>
+        <div class="view-heading">
+          <h1 id="volumes-heading" data-i18n="volumes" tabindex="-1">存储卷</h1>
+          <button type="button" id="refresh-volumes" data-i18n="refresh">刷新</button>
+        </div>
+        <ul id="volumes" class="flat-list"></ul>
+      </section>
+      <section data-view="presets" aria-labelledby="presets-heading" hidden>
+        <div class="view-heading">
+          <h1 id="presets-heading" data-i18n="presets" tabindex="-1">工作流预设</h1>
+          <button type="button" id="new-preset" class="primary" data-i18n="newPreset">新建预设</button>
+        </div>
+        <form id="preset-editor" class="transfer-editor" aria-labelledby="preset-heading" hidden>
+          <div class="view-heading">
+            <h2 id="preset-heading" tabindex="-1"></h2>
+            <button type="button" id="close-preset" data-i18n="close">关闭</button>
+          </div>
+          <div class="form-line">
+            <div>
+              <label for="preset-name" data-i18n="presetName">预设名称</label>
+              <input id="preset-name" maxlength="80" required autocomplete="off">
+            </div>
+          </div>
+          <section id="preset-picker" class="directory-pick" data-role="destination"></section>
+          <div class="form-actions">
+            <button type="submit" id="save-preset" class="primary" data-i18n="savePreset" disabled>保存预设</button>
+          </div>
+        </form>
+        <p id="no-presets" data-i18n="noPresets">暂无预设。</p>
+        <ul id="preset-list" class="flat-list"></ul>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -41,6 +41,34 @@ pub enum NotifyEvent {
 }
 
 impl NotifyEvent {
+    pub fn from_offload_result(result: &crate::workflow::OffloadResult, name: &str) -> Self {
+        if result.success {
+            Self::OffloadCompleted {
+                job_id: result.job_id.clone(),
+                job_name: name.to_owned(),
+                file_count: result.total_files,
+                total_bytes: result.total_bytes,
+                duration_secs: result.duration_secs,
+                mhl_generated: !result.mhl_paths.is_empty(),
+                warnings: result.errors.clone(),
+            }
+        } else {
+            let error = if result.errors.is_empty() {
+                format!(
+                    "Offload incomplete ({} failed copy tasks)",
+                    result.failed_files
+                )
+            } else {
+                result.errors.join("\n")
+            };
+            Self::OffloadFailed {
+                job_id: result.job_id.clone(),
+                job_name: name.to_owned(),
+                error,
+            }
+        }
+    }
+
     /// Generate email subject line for this event.
     fn subject(&self) -> String {
         match self {

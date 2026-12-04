@@ -47,10 +47,13 @@ fn algorithm_to_xml_name(algo: &HashAlgorithm) -> &'static str {
 /// Write a complete ASC MHL manifest XML file.
 pub async fn write_manifest(path: &Path, generation: &MhlGeneration) -> Result<()> {
     let xml_bytes = generate_manifest_xml(generation)?;
-    tokio::fs::write(path, &xml_bytes)
-        .await
-        .with_context(|| format!("Failed to write manifest: {:?}", path))?;
-    Ok(())
+    write_xml_atomically(path, &xml_bytes).await
+}
+
+async fn write_xml_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut writer = crate::copy_engine::atomic_writer::AtomicWriter::new(path).await?;
+    writer.write(bytes).await?;
+    writer.finalize().await
 }
 
 /// Generate manifest XML bytes in memory.
@@ -313,10 +316,7 @@ fn write_text_element(writer: &mut Writer<Cursor<Vec<u8>>>, tag: &str, text: &st
 /// Write the ascmhl_chain.xml file
 pub async fn write_chain_file(path: &Path, chain: &[MhlChainEntry]) -> Result<()> {
     let xml_bytes = generate_chain_xml(chain)?;
-    tokio::fs::write(path, &xml_bytes)
-        .await
-        .with_context(|| format!("Failed to write chain file: {:?}", path))?;
-    Ok(())
+    write_xml_atomically(path, &xml_bytes).await
 }
 
 /// Generate chain XML bytes in memory

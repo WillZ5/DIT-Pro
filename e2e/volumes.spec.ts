@@ -74,4 +74,62 @@ test.describe("Volumes View", () => {
       expect(cardText).toMatch(/ExFAT|APFS|NTFS|ext4|HFS/i);
     }
   });
+
+  test("unknown NAS capacity and file-manager failure are visible", async ({ appPage: page }) => {
+    await page.evaluate(() => {
+      Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+        invoke: async (cmd: string) => {
+          if (cmd === "reveal_in_finder") return { success: false, data: null, error: "Mount vanished" };
+          const data = cmd === "list_volumes" ? [{
+            id: "network", name: "NAS", mountPoint: "/mnt/Camera share", deviceType: "Network",
+            fileSystem: "nfs4", isMounted: true, totalBytes: 0, availableBytes: 0,
+            usagePercent: 0, isCritical: true, isLow: true,
+          }] : [];
+          return { success: true, data, error: null };
+        },
+      }});
+    });
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const card = page.locator(VOLUME_CARD).filter({ hasText: "NAS" });
+    await expect(card.getByText("Unknown capacity", { exact: true })).toBeVisible();
+    await expect(card.getByRole("meter")).toHaveCount(0);
+    await expect(card.locator(WARNING_BADGE)).toHaveCount(0);
+    const open = card.getByRole("button", { name: /Open in file manager/ });
+    await open.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert")).toContainText("Mount vanished");
+  });
+
+  test("failed scans keep the last inventory until a successful empty scan", async ({ appPage: page }) => {
+    const count = await page.locator(VOLUME_CARD).count();
+    await page.evaluate(() => {
+      Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+        invoke: async (cmd: string) => {
+          if (cmd === "list_volumes") throw new Error("Volume list unavailable");
+          return { success: true, data: [], error: null };
+        },
+      }});
+    });
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    await refresh.click();
+    await expect(page.getByRole("alert")).toContainText("Showing the last successful scan");
+    await expect(page.locator(VOLUME_CARD)).toHaveCount(count);
+    await page.evaluate(() => {
+      Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+        invoke: async () => ({ success: true, data: [], error: null }),
+      }});
+    });
+    await refresh.click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByText("No volumes detected")).toBeVisible();
+    await expect(page.locator(VOLUME_CARD)).toHaveCount(0);
+  });
+
+  test("a mounted volume can prefill the source using the keyboard", async ({ appPage: page }) => {
+    const card = page.locator(VOLUME_CARD).filter({ hasText: "Samsung T7" });
+    const copy = card.getByRole("button", { name: /Copy From/ });
+    await copy.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator('input[value="/Volumes/T7_Shield"]')).toBeVisible();
+  });
 });

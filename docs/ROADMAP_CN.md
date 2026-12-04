@@ -2,7 +2,25 @@
 
 [English](ROADMAP.md) | [中文](ROADMAP_CN.md)
 
-本文档记录当前版本线的产品与工程更新规划。发布日志只记录已经交付的内容；这里记录尚未上线、需要设计和验证的工作。
+本文档记录当前版本线的开发进度、待验证事项和后续规划。
+
+## NAS 工作台与现场流程
+
+| 阶段 | 优先安排 | 验收 |
+| --- | --- | --- |
+| v2.0.0-beta.3 | NAS 查看实际挂载、左右浏览源与目标目录、拖拽或键盘选路径、工作流预设、任务列表、逐目标校验和复核。 | 两个目标各自生成 MHL。浏览器关闭、服务重启或目标临时不可用时，已通过的目标保留原样，任务只报告实际完成结果。 |
+| v2.0.0-beta.4 本地测试 | Mac、Windows 和 Docker 共用桌面界面。Docker 支持实际挂载路径、预设、多目标转储、MHL、拍摄日志和报告。 | 本地 ARM64 容器及模拟运行的 x86-64 容器均通过重启续传测试，已完成文件保留原样。见 [beta.4 里程碑](MILESTONES_CN.md#v200-beta4---三端共用桌面界面)。 |
+| 目标平台实测 | 安装并启动 Mac、Windows 包，在铁威马运行 Compose 部署。 | 核对桌面端权限与存储卷识别，以及铁威马的目录权限、实际存储和容器重启行为。 |
+| 下一轮校验与交接 | 拷贝前扫描总量、预估目标空间和计划路径。独立目标按卷显示，可区分同一盘上的多份副本。批量 MHL 校验、零字节媒体提示、缺失/哈希不符列表、安全复核或补拷、按任务或拍摄日导出报告。 | 仅当必需副本逐个验证完成才显示任务通过。旧文件冲突不会被静默覆盖。报告显示使用的校验算法及失败项。 |
+| 下一轮预设与归档 | 项目、拍摄日、机位、卷号命名模板，启动前预览最终路径，预设导入导出，逐卷并发与级联，已验证档案索引和按摘要查副本。 | 重复插卡、重启、跨盘慢速或断线时均可继续，保留源树和摄影机旁车文件。 |
+| 后期交付 | 从已校验目标生成代理、缩略图与拍摄日志。独立上传队列支持代理与报告交付，逐项显示远端验证等级。加入项目与素材检索、剪辑软件元数据导出。 | 本地校验和交付分别计时。云盘不可用时，本地拷贝和恢复仍可继续。 |
+| 长期归档与协作 | 自动定期复核、磁带或离线介质目录索引、跨副本查缺、可恢复清单、团队只读状态和通知。 | 用历史库模拟归档离线和损坏，可定位可读副本，并验证恢复内容。 |
+
+参考功能来自供应商和开源项目的公开资料。
+
+- Hedge OffShoot 的磁盘选择和传输列表把源、目标、当前文件、移动平均速度与预估时间放在同一条任务记录。整理规则支持日期、计数器和项目等目录要素。校验有独立策略，并支持批量复核 MHL、零字节及缺失文件提示。[工作流](https://docs.hedge.video/offshoot/overview) · [命名要素](https://docs.hedge.video/offshoot/features/elements) · [校验](https://docs.hedge.video/offshoot/features/verification)
+- KOCARD 有多路径备份、哈希、分场景转码、按任务筛选报告和通知。它的官方页面提供商业授权。开源工作流同时参考 OffloadMaster 和 ingest 的目录模板、设备识别与重复入库处理。[KOCARD](https://www.kocard.net/software/kocardDit/index.html) · [OffloadMaster](https://github.com/rehedon/offloadmaster) · [ingest](https://github.com/hktkzyx/ingest)
+- ShotPut Pro 使用预设保存目标、目录规则和校验，PDF 报告带缩略图与元数据。Pomfort Silverstack 用素材库关联复制、元数据、QC 和交接报告。YoYotta 可索引 LTFS 磁带并输出目录校验报告。[ShotPut Pro](https://www.imagineproducts.com/storage/544/ShotPut-Pro-Spec-Sheet-2025.pdf) · [Silverstack XT](https://pomfort.com/silverstackxt/features/) · [YoYotta](https://yoyotta.com/help/indexLTFS.html)
 
 ## 当前结论
 

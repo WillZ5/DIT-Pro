@@ -318,6 +318,8 @@
     margin-top: 6px;
   }
 
+  .hero-actions [hidden] { display: none; }
+
   .hero-actions {
     display: flex;
     flex-wrap: wrap;
@@ -525,57 +527,6 @@
     line-height: 1.6;
   }
 
-  /* ─────────── METRICS ─────────── */
-  .metrics-head {
-    margin-bottom: 36px;
-  }
-  .metrics-head h2 {
-    font-size: clamp(22px, 2.6vw, 34px);
-    font-weight: 500;
-    line-height: 1.2;
-    letter-spacing: -0.02em;
-    max-width: 720px;
-    color: var(--color-text);
-  }
-  .metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 16px;
-  }
-  .metric-card {
-    padding: 28px 26px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .metric-card:hover {
-    border-color: rgba(30, 91, 255, 0.4);
-    transform: translateY(-3px);
-  }
-  .metric-icon {
-    font-family: var(--font-mono);
-    font-size: 18px;
-    color: var(--color-orange);
-    margin-bottom: 6px;
-    opacity: 0.85;
-  }
-  .metric-num {
-    font-family: var(--font-mono);
-    font-size: clamp(40px, 5vw, 64px);
-    font-weight: 600;
-    line-height: 1;
-    letter-spacing: -0.04em;
-    color: var(--color-text);
-  }
-  .metric-lbl {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--color-faint);
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    margin-top: 6px;
-  }
-
   /* ─────────── SAFETY GRID ─────────── */
   .safety-grid {
     display: grid;
@@ -605,12 +556,6 @@
   }
   .pillar-card:hover::after {
     background: linear-gradient(135deg, transparent 50%, rgba(30, 91, 255, 0.10));
-  }
-  .pillar-idx {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--color-orange);
-    letter-spacing: 0.18em;
   }
   .pillar-icon {
     font-size: 30px;
@@ -682,47 +627,6 @@
     font-size: 14.5px;
     color: var(--color-muted);
     line-height: 1.6;
-  }
-
-  /* ─────────── STACK ─────────── */
-  .stack-layout {
-    display: grid;
-    grid-template-columns: 1.05fr 1fr;
-    gap: 28px;
-    margin-top: 48px;
-    align-items: start;
-  }
-  .stack-image {
-    padding: 8px;
-    overflow: hidden;
-  }
-  .stack-image img {
-    width: 100%;
-    height: auto;
-    border-radius: calc(var(--radius-lg) - 8px);
-    display: block;
-  }
-  .stack-rows {
-    display: grid;
-    gap: 12px;
-  }
-  .stack-row {
-    padding: 22px 24px;
-  }
-  .stack-row:hover {
-    border-color: rgba(140, 92, 255, 0.4);
-    transform: translateY(-2px);
-  }
-  .stack-row h4 {
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    margin-bottom: 6px;
-  }
-  .stack-row p {
-    font-size: 13.5px;
-    color: var(--color-muted);
-    line-height: 1.55;
   }
 
   /* ─────────── FEEDBACK ─────────── */
@@ -875,11 +779,9 @@
     }
     .stat-inline { align-items: flex-start; }
     .preview-row { grid-template-columns: 100px 1fr; }
-    .metrics-grid { grid-template-columns: repeat(2, 1fr); }
     .safety-grid { grid-template-columns: 1fr; }
     .features-grid { grid-template-columns: 1fr; }
     .feedback-grid { grid-template-columns: 1fr; }
-    .stack-layout { grid-template-columns: 1fr; }
     .section { padding: 80px 24px; }
   }
 
@@ -891,6 +793,7 @@
     .reveal, .reveal-stagger > * { opacity: 1; transform: none; }
   }
 </style>
+<link rel="stylesheet" href="./offload-preview.css">
 </head>
 <body>
 
@@ -904,7 +807,7 @@
   <ul class="nav-links">
     <li><a href="#safety">Safety</a></li>
     <li><a href="#features">Features</a></li>
-    <li><a href="#stack">Stack</a></li>
+    <li><a href="#stack">Offload</a></li>
     <li><a href="#feedback">Feedback</a></li>
   </ul>
   <div class="nav-right">
@@ -922,7 +825,7 @@
   <section class="hero">
     <div class="hero-eyebrow">
       <span class="pulse"></span>
-      <span class="hero-eyebrow-text">Open-sourced · v1.2.0 · Available Now</span>
+      <span class="hero-eyebrow-text">Open source</span>
     </div>
 
     <h1 class="hero-headline">
@@ -931,14 +834,11 @@
     </h1>
 
     <div class="hero-meta">
-      <p class="hero-body">
-        Professional-grade, open-source data integrity with a clear GUI for production teams.
-        No gimmicks. No guesswork. Just bulletproof backup.
-      </p>
+      <p class="hero-body">Copy footage to multiple destinations and verify each file.</p>
       <div class="hero-stats">
         <div class="stat-inline">
-          <span class="stat-num">v1.2</span>
-          <span class="stat-lbl">stable release</span>
+          <span class="stat-num" data-release-version></span>
+          <span class="stat-lbl" data-release-channel-label>Official release</span>
         </div>
         <div class="stat-inline">
           <span class="stat-num">MIT</span>
@@ -952,9 +852,8 @@
     </div>
 
     <div class="hero-actions">
-      <a href="./software/stable-DIT.Pro_1.2.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Download stable</a>
-      <a href="./software/beta-DIT.Pro_1.4.0-beta.11_universal.dmg" data-download-channel="beta" data-download-platform="auto" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Download beta</a>
-      <a href="./software/stable-DIT.Pro_1.2.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" data-download-source="local" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">备用下载</a>
+      <a href="./software/stable-DIT.Pro_1.2.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" class="btn btn-primary">Download official release</a>
+      <a href="./software/stable-DIT.Pro_1.2.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" data-download-source="local" class="btn btn-secondary" download>Backup download</a>
       <a href="#safety" class="btn btn-ghost">Learn more ↓</a>
     </div>
 
@@ -962,7 +861,7 @@
       <div class="preview-head">
         <span class="preview-status"><span class="dot-green"></span> Ready</span>
         <span class="preview-title">offload · ARRI_A001</span>
-        <span class="preview-version">v1.2.0</span>
+        <span class="preview-version" data-release-version></span>
       </div>
       <div class="preview-body">
         <div class="preview-row">
@@ -989,70 +888,35 @@
     </div>
   </section>
 
-  <!-- METRICS — replaces logo strip -->
-  <section class="section" id="metrics">
-    <div class="metrics-head reveal">
-      <p class="section-eyebrow">// current build</p>
-      <h2>Built from real engineering, not marketing claims.</h2>
-    </div>
-    <div class="metrics-grid reveal-stagger">
-      <div class="metric-card glass-card">
-        <div class="metric-icon">{ }</div>
-        <div class="metric-num" data-counter-to="20">20</div>
-        <div class="metric-lbl">Rust Modules</div>
-      </div>
-      <div class="metric-card glass-card">
-        <div class="metric-icon">⌘</div>
-        <div class="metric-num" data-counter-to="52">52</div>
-        <div class="metric-lbl">Tauri Commands</div>
-      </div>
-      <div class="metric-card glass-card">
-        <div class="metric-icon">✓</div>
-        <div class="metric-num" data-counter-to="227">227</div>
-        <div class="metric-lbl">Rust Tests</div>
-      </div>
-      <div class="metric-card glass-card">
-        <div class="metric-icon">▤</div>
-        <div class="metric-num" data-counter-to="5">5</div>
-        <div class="metric-lbl">DB Tables</div>
-      </div>
-    </div>
-  </section>
-
   <!-- SAFETY -->
   <section class="section" id="safety">
     <div class="reveal">
       <p class="section-eyebrow">// data integrity</p>
       <h2 class="section-title">Four pillars of<br>data safety.</h2>
       <p class="section-body">
-        Every byte matters on set. DIT Pro is built around four
-        non-negotiable safety dimensions that protect your footage from card to archive.
+        Four safeguards cover footage from card to archive.
       </p>
     </div>
     <div class="safety-grid reveal-stagger">
       <div class="pillar-card glass-card">
-        <div class="pillar-idx">01</div>
         <div class="pillar-icon">⚛</div>
         <h3>Atomic Writes</h3>
-        <p>Every file operation is atomic. Partial writes never corrupt your destination — if it fails, it rolls back cleanly.</p>
+        <p>Copies are written to a temporary file before being committed to the destination.</p>
       </div>
       <div class="pillar-card glass-card">
-        <div class="pillar-idx">02</div>
         <div class="pillar-icon">↺</div>
         <h3>Checkpoint Recovery</h3>
-        <p>Power loss? Drive disconnected? Resume exactly where you left off with persistent checkpoint state.</p>
+        <p>Resume the same job after an interruption and reuse files that have already passed verification.</p>
       </div>
       <div class="pillar-card glass-card">
-        <div class="pillar-idx">03</div>
         <div class="pillar-icon">⛓</div>
         <h3>ASC MHL Chain</h3>
-        <p>Industry-standard chain-of-custody. Every generation is sealed and traceable from set to post.</p>
+        <p>Each sealed generation records the files and their hashes for later verification.</p>
       </div>
       <div class="pillar-card glass-card">
-        <div class="pillar-idx">04</div>
         <div class="pillar-icon">##</div>
         <h3>Multi-Hash Verify</h3>
-        <p>XXH3 for speed, MD5 for compatibility. Dual-hash verification ensures nothing slips through.</p>
+        <p>Check copies using multiple hash algorithms, including xxHash and SHA-256.</p>
       </div>
     </div>
   </section>
@@ -1101,35 +965,20 @@
     </div>
   </section>
 
-  <!-- STACK / ARCHITECTURE -->
-  <section class="section" id="stack">
-    <div class="reveal">
-      <p class="section-eyebrow">// architecture</p>
-      <h2 class="section-title">Serious tools<br>need serious tech.</h2>
-    </div>
-    <div class="stack-layout reveal">
-      <div class="stack-image glass-card">
-        <img src="./app-screenshot.png" alt="DIT Pro GUI offload workflow preview">
+  <!-- OFFLOAD PREVIEW -->
+  <section class="section offload-preview" id="stack" aria-labelledby="offload-preview-title">
+    <h2 class="offload-preview-title" id="offload-preview-title">Offload progress</h2>
+    <figure class="offload-preview-card">
+      <div class="offload-preview-head">
+        <h3 id="offload-preview-job">A001 · Day 03</h3>
+        <span class="offload-preview-state">Copying</span>
       </div>
-      <div class="stack-rows">
-        <div class="stack-row glass-card">
-          <h4>Tauri 2.0 + Rust</h4>
-          <p>Native performance with minimal resource footprint. Rust's memory safety guarantees mean zero data corruption from runtime errors.</p>
-        </div>
-        <div class="stack-row glass-card">
-          <h4>React + TypeScript</h4>
-          <p>Type-safe frontend with purpose-built views. Every interaction is designed for speed and clarity under pressure.</p>
-        </div>
-        <div class="stack-row glass-card">
-          <h4>SQLite · local-first</h4>
-          <p>Local-first schema covering jobs, files, checkpoints, MHL generations, and comprehensive audit trails.</p>
-        </div>
-        <div class="stack-row glass-card">
-          <h4>Apple Silicon Native</h4>
-          <p>Optimized for M-series chips. Maximum throughput on the hardware DIT workstations actually use.</p>
-        </div>
+      <div class="offload-preview-stats">
+        <span>A001_C004_1204.mov</span>
+        <span class="offload-preview-rate">64% · 112 MB/s · 48s left</span>
       </div>
-    </div>
+      <progress class="offload-preview-progress" max="100" value="64" aria-labelledby="offload-preview-job">64%</progress>
+    </figure>
   </section>
 
   <!-- FEEDBACK -->
@@ -1159,10 +1008,7 @@
   <section class="final-cta">
     <div class="reveal">
       <h2>your footage<br>deserves <em>better.</em></h2>
-      <p class="final-cta-body">
-        Built as an open-source tool for production teams that need dependable data safety.
-        v1.2.0 is available now.
-      </p>
+      <p class="final-cta-body">DIT Pro is open source.</p>
       <div class="final-cta-actions">
         <a href="https://github.com/WillZ5/DIT-Pro" target="_blank" rel="noopener noreferrer" class="btn btn-primary">GitHub →</a>
         <a href="https://www.buymeacoffee.com/willzmx" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Buy me a coffee →</a>
@@ -1172,7 +1018,7 @@
   </section>
 
   <footer>
-    © 2026 DIT Pro v1.2.0 · <a href="https://willzmx.com" target="_blank" rel="noopener noreferrer">Mingxuan Zhao</a>
+    © 2026 DIT Pro <span data-release-version></span> · <a href="https://willzmx.com" target="_blank" rel="noopener noreferrer">Mingxuan Zhao</a>
   </footer>
 
 </div>
@@ -1189,118 +1035,8 @@
         local: './software/stable-DIT.Pro_1.2.0_x64-setup.exe',
         github: 'https://github.com/WillZ5/DIT-Pro/releases/download/v1.2.0/DIT.Pro_1.2.0_x64-setup.exe'
       }
-    },
-    beta: {
-      macos: {
-        local: './software/beta-DIT.Pro_1.4.0-beta.11_universal.dmg',
-        github: 'https://github.com/WillZ5/DIT-Pro/releases/download/v1.4.0-beta.11/DIT.Pro_1.4.0-beta.11_universal.dmg'
-      },
-      windows: {
-        local: './software/beta-DIT.Pro_1.4.0-beta.11_x64-setup.exe',
-        github: 'https://github.com/WillZ5/DIT-Pro/releases/download/v1.4.0-beta.11/DIT.Pro_1.4.0-beta.11_x64-setup.exe'
-      }
     }
   };
-  let downloadTargets = DEFAULT_DOWNLOAD_TARGETS;
-
-  const isLikelyMainlandChinaVisitor = () => {
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-    const languages = [navigator.language, ...(navigator.languages || [])]
-      .filter(Boolean)
-      .map(language => language.toLowerCase());
-    return timeZone === 'Asia/Shanghai' || languages.some(language => language === 'zh-cn' || language.startsWith('zh-hans-cn'));
-  };
-
-  const isWindowsVisitor = () => /windows|win32|win64/i.test(`${navigator.platform} ${navigator.userAgent}`);
-
-  const resolveUrl = (url) => {
-    try {
-      return new URL(url, window.location.href);
-    } catch (_) {
-      return null;
-    }
-  };
-
-  const pickPlatformTargets = (channelTargets, platform) => {
-    if (!channelTargets) return null;
-    if (platform === 'windows' && channelTargets.windows) return channelTargets.windows;
-    if (platform === 'macos' && channelTargets.macos) return channelTargets.macos;
-    return channelTargets.macos || channelTargets.windows || null;
-  };
-
-  const shouldUseLocalDownload = () => {
-    return isLikelyMainlandChinaVisitor();
-  };
-
-  const updateDownloadLinks = () => {
-    document.querySelectorAll('[data-download-channel]').forEach(link => {
-      const channel = link.dataset.downloadChannel;
-      const platform = link.dataset.downloadPlatform === 'auto'
-        ? (isWindowsVisitor() ? 'windows' : 'macos')
-        : link.dataset.downloadPlatform;
-      const targets = pickPlatformTargets(downloadTargets[channel], platform);
-      if (!targets) return;
-
-      const requestedSource = link.dataset.downloadSource;
-      const useLocal = requestedSource === 'local' || (requestedSource !== 'github' && shouldUseLocalDownload());
-      const nextUrl = useLocal ? targets.local : targets.github;
-      if (!nextUrl) return;
-
-      const absoluteUrl = resolveUrl(nextUrl);
-      link.href = absoluteUrl ? absoluteUrl.toString() : nextUrl;
-      if (useLocal && absoluteUrl && absoluteUrl.origin === window.location.origin) {
-        link.setAttribute('download', absoluteUrl.pathname.split('/').pop() || '');
-        link.removeAttribute('target');
-      } else {
-        link.removeAttribute('download');
-        link.setAttribute('target', '_blank');
-      }
-    });
-  };
-
-  const githubAssetUrl = (manifest, sourceAssetName) => {
-    if (!manifest || !manifest.tag_name || !sourceAssetName) return null;
-    return `https://github.com/WillZ5/DIT-Pro/releases/download/${manifest.tag_name}/${sourceAssetName}`;
-  };
-
-  const targetsFromManifest = (manifest) => {
-    if (!manifest) return null;
-    const macosAssetName = manifest.macos_asset_name || manifest.assets?.macos?.name;
-    const windowsAssetName = manifest.windows_asset_name || manifest.assets?.windows?.name;
-    const macosSourceName = manifest.macos_source_asset_name || manifest.assets?.macos?.source_asset_name;
-    const windowsSourceName = manifest.windows_source_asset_name || manifest.assets?.windows?.source_asset_name;
-    return {
-      macos: macosAssetName ? {
-        local: `./software/${macosAssetName}`,
-        github: manifest.assets?.macos?.source_url || githubAssetUrl(manifest, macosSourceName)
-      } : null,
-      windows: windowsAssetName ? {
-        local: `./software/${windowsAssetName}`,
-        github: manifest.assets?.windows?.source_url || githubAssetUrl(manifest, windowsSourceName)
-      } : null
-    };
-  };
-
-  const loadDownloadManifests = async () => {
-    const [stableResponse, betaResponse] = await Promise.all([
-      fetch('./software/latest.json', { cache: 'no-store' }),
-      fetch('./software/latest-beta.json', { cache: 'no-store' })
-    ]);
-    if (!stableResponse.ok || !betaResponse.ok) return;
-    const [stableManifest, betaManifest] = await Promise.all([
-      stableResponse.json(),
-      betaResponse.json()
-    ]);
-    downloadTargets = {
-      stable: targetsFromManifest(stableManifest) || DEFAULT_DOWNLOAD_TARGETS.stable,
-      beta: targetsFromManifest(betaManifest) || DEFAULT_DOWNLOAD_TARGETS.beta
-    };
-    updateDownloadLinks();
-  };
-
-  updateDownloadLinks();
-  loadDownloadManifests().catch(() => {});
-
   // Reveal-on-scroll
   const io = new IntersectionObserver((entries) => {
     entries.forEach(e => {
@@ -1321,29 +1057,6 @@
     lastY = y;
   }, { passive: true });
 
-  // Counter animation on metrics — runs once when in view
-  const metricNums = document.querySelectorAll('[data-counter-to]');
-  const counterIO = new IntersectionObserver((entries) => {
-    entries.forEach(e => {
-      if (!e.isIntersecting) return;
-      const el = e.target;
-      const target = parseInt(el.dataset.counterTo, 10);
-      const duration = 1100;
-      const start = performance.now();
-      el.textContent = '0';
-      function step(now) {
-        const t = Math.min((now - start) / duration, 1);
-        const eased = 1 - Math.pow(1 - t, 3);
-        el.textContent = Math.round(eased * target).toString();
-        if (t < 1) requestAnimationFrame(step);
-        else el.textContent = String(target);
-      }
-      requestAnimationFrame(step);
-      counterIO.unobserve(el);
-    });
-  }, { threshold: 0.5 });
-  metricNums.forEach(el => counterIO.observe(el));
-
   // Smooth scroll for in-page anchors
   document.querySelectorAll('a[href^="#"]').forEach(anchor => {
     anchor.addEventListener('click', function(e) {
@@ -1361,14 +1074,12 @@
       htmlLang: "en",
       pageTitle: "DIT Pro — Bulletproof footage offload",
       metaDesc: "DIT Pro is an open-sourced footage offload tool for production teams with secure data integrity workflows.",
-      nav: ["Safety", "Features", "Stack", "Feedback"],
+      nav: ["Safety", "Features", "Offload", "Feedback"],
       hero: {
-        eyebrow: "Open-sourced · v1.2.0 · Available Now",
         titleHtml: "<span class=\"hero-typing-line\"><span class=\"hero-typing-prefix\">Open-sourced</span></span><span class=\"hero-typing-suffix\">Footage offload tool</span>",
-        body: "Professional-grade, open-source data integrity with a clear GUI for production teams. No gimmicks. No guesswork. Just bulletproof backup.",
-        statNums: ["v1.2", "MIT", "macOS · Win"],
-        statLbls: ["stable release", "open licensed", "native builds"],
-        actions: ["Download stable", "Download beta", "Backup download", "Learn more ↓"]
+        body: "Copy footage to multiple destinations and verify each file.",
+        statLbls: ["open licensed", "native builds"],
+        learnMore: "Learn more ↓"
       },
       preview: {
         status: "Ready",
@@ -1378,21 +1089,16 @@
         destVal: "SSD_01 · HDD_SHUTTLE",
         progressText: "Safe to format · 2 generations sealed"
       },
-      metrics: {
-        eyebrow: "// current build",
-        title: "Built from real engineering, not marketing claims.",
-        labels: ["Rust Modules", "Tauri Commands", "Rust Tests", "DB Tables"]
-      },
       safety: {
         eyebrow: "// data integrity",
         titleHtml: "Four pillars of<br>data safety.",
-        body: "Every byte matters on set. DIT Pro is built around four non-negotiable safety dimensions that protect your footage from card to archive.",
+        body: "Four safeguards cover footage from card to archive.",
         pillarTitles: ["Atomic Writes", "Checkpoint Recovery", "ASC MHL Chain", "Multi-Hash Verify"],
         pillarBodies: [
-          "Every file operation is atomic. Partial writes never corrupt your destination — if it fails, it rolls back cleanly.",
-          "Power loss? Drive disconnected? Resume exactly where you left off with persistent checkpoint state.",
-          "Industry-standard chain-of-custody. Every generation is sealed and traceable from set to post.",
-          "XXH3 for speed, MD5 for compatibility. Dual-hash verification ensures nothing slips through."
+          "Copies are written to a temporary file before being committed to the destination.",
+          "Resume the same job after an interruption and reuse files that have already passed verification.",
+          "Each sealed generation records the files and their hashes for later verification.",
+          "Check copies using multiple hash algorithms, including xxHash and SHA-256."
         ]
       },
       features: {
@@ -1410,16 +1116,10 @@
           "Save your multi-camera setup once, recall it instantly. Same destinations, same hash config, zero re-entry."
         ]
       },
-      stack: {
-        eyebrow: "// architecture",
-        titleHtml: "Serious tools<br>need serious tech.",
-        rowTitles: ["Tauri 2.0 + Rust", "React + TypeScript", "SQLite · local-first", "Apple Silicon Native"],
-        rowBodies: [
-          "Native performance with minimal resource footprint. Rust's memory safety guarantees mean zero data corruption from runtime errors.",
-          "Type-safe frontend with purpose-built views. Every interaction is designed for speed and clarity under pressure.",
-          "Local-first schema covering jobs, files, checkpoints, MHL generations, and comprehensive audit trails.",
-          "Optimized for M-series chips. Maximum throughput on the hardware DIT workstations actually use."
-        ]
+      offload: {
+        title: "Offload progress",
+        state: "Copying",
+        rate: "64% · 112 MB/s · 48s left"
       },
       feedback: {
         eyebrow: "// feedback",
@@ -1434,7 +1134,6 @@
       },
       finalCta: {
         titleHtml: "your footage<br>deserves <em>better.</em>",
-        body: "Built as an open-source tool for production teams that need dependable data safety. v1.2.0 is available now.",
         actions: ["GitHub →", "Buy me a coffee →", "Bilibili →"]
       }
     },
@@ -1443,14 +1142,12 @@
       htmlLang: "zh-CN",
       pageTitle: "DIT Pro — 坚不可摧的素材备份",
       metaDesc: "DIT Pro 是面向制片团队的开源素材备份工具，提供专业级的数据完整性工作流。",
-      nav: ["安全", "功能", "架构", "反馈"],
+      nav: ["安全", "功能", "拷卡", "反馈"],
       hero: {
-        eyebrow: "开源 · v1.2.0 · 现已可用",
         titleHtml: "<span class=\"hero-typing-line\"><span class=\"hero-typing-prefix\">开源的</span></span><span class=\"hero-typing-suffix\">影视拷卡工具</span>",
-        body: "面向制片团队的专业级开源数据完整性工具，配备清晰的图形界面。无花哨噱头，无任何猜测——只有坚不可摧的备份。",
-        statNums: ["v1.2", "MIT", "macOS · Win"],
-        statLbls: ["稳定版本", "开源许可", "原生构建"],
-        actions: ["下载稳定版", "下载测试版", "备用下载", "了解更多 ↓"]
+        body: "把素材拷到多个位置，拷完逐个校验文件。",
+        statLbls: ["开源许可", "原生构建"],
+        learnMore: "了解更多 ↓"
       },
       preview: {
         status: "就绪",
@@ -1460,21 +1157,16 @@
         destVal: "SSD_01 · HDD_SHUTTLE",
         progressText: "可安全格式化 · 已封存 2 代"
       },
-      metrics: {
-        eyebrow: "// 当前构建",
-        title: "建立在真实的工程实践之上，不靠营销口号。",
-        labels: ["Rust 模块", "Tauri 命令", "Rust 测试", "数据库表"]
-      },
       safety: {
         eyebrow: "// 数据完整性",
         titleHtml: "数据安全的<br>四大支柱。",
-        body: "片场每一字节都至关重要。DIT Pro 围绕四大不可妥协的安全维度构建，从读卡器到归档全程守护你的素材。",
+        body: "四项机制保障素材从读卡到归档的数据完整性。",
         pillarTitles: ["原子写入", "断点恢复", "ASC MHL 链", "多重哈希校验"],
         pillarBodies: [
-          "每个文件操作都是原子的。部分写入永远不会污染目标盘——若失败将干净地回滚。",
-          "停电？硬盘断开？借助持久化检查点状态，从中断处精准继续。",
-          "符合行业标准的素材交接链。每一代数据都封存且可追溯，从片场到后期。",
-          "XXH3 保速度，MD5 保兼容。双重哈希让任何错误都无处遁形。"
+          "先写入临时文件，写完后再提交到目标目录。",
+          "中断后继续原任务，并复用已经通过校验的文件。",
+          "每一代清单记录文件和哈希，便于日后复核。",
+          "支持 xxHash、SHA-256 等算法，可用多种哈希校验副本。"
         ]
       },
       features: {
@@ -1492,16 +1184,10 @@
           "多机位参数一次保存即可复用，相同目标盘与哈希配置无需重复录入。"
         ]
       },
-      stack: {
-        eyebrow: "// 系统架构",
-        titleHtml: "专业工具，<br>必须有专业技术。",
-        rowTitles: ["Tauri 2.0 + Rust", "React + TypeScript", "SQLite · 本地优先", "Apple Silicon 原生"],
-        rowBodies: [
-          "原生性能且资源占用低。Rust 的内存安全机制可避免运行时错误导致的数据损坏。",
-          "类型安全的前端，多个为流程而生的视图。每一处交互都为高压场景下的速度与清晰而设计。",
-          "本地优先的数据结构覆盖任务、文件、检查点、MHL 世代与完整审计轨迹。",
-          "针对 M 系列芯片优化，在真实 DIT 工作站上实现最大吞吐。"
-        ]
+      offload: {
+        title: "拷卡进度",
+        state: "拷贝中",
+        rate: "64% · 112 MB/s · 剩余 48 秒"
       },
       feedback: {
         eyebrow: "// 问题反馈",
@@ -1516,7 +1202,6 @@
       },
       finalCta: {
         titleHtml: "你的素材值得 <em>更好。</em>",
-        body: "为需要可靠数据安全的制片团队打造的开源工具。v1.2.0 现已发布。",
         actions: ["GitHub →", "请我喝杯咖啡 →", "B 站 →"]
       }
     }
@@ -1679,13 +1364,11 @@
     setListText('.nav-links a', d.nav);
 
     // Hero
-    setText('.hero-eyebrow-text', d.hero.eyebrow);
     setHtml('.hero-headline', d.hero.titleHtml);
     refreshHeroTyping(language);
     setText('.hero-body', d.hero.body);
-    setListText('.hero-stats .stat-num', d.hero.statNums);
-    setListText('.hero-stats .stat-lbl', d.hero.statLbls);
-    setListText('.hero-actions .btn', d.hero.actions);
+    setListText('.hero-stats .stat-lbl:not([data-release-channel-label])', d.hero.statLbls);
+    setText('.hero-actions .btn-ghost', d.hero.learnMore);
 
     // Hero preview card
     const statusEl = document.querySelector('.preview-status');
@@ -1702,11 +1385,6 @@
     if (previewVals[1]) previewVals[1].textContent = d.preview.destVal;
     setText('.preview-progress-text', d.preview.progressText);
 
-    // Metrics
-    setText('#metrics .section-eyebrow', d.metrics.eyebrow);
-    setText('.metrics-head h2', d.metrics.title);
-    setListText('.metric-lbl', d.metrics.labels);
-
     // Safety
     setText('#safety .section-eyebrow', d.safety.eyebrow);
     setHtml('#safety .section-title', d.safety.titleHtml);
@@ -1722,11 +1400,10 @@
     setListText('.feature-card h3', d.features.titles);
     setListText('.feature-card p', d.features.bodies);
 
-    // Stack
-    setText('#stack .section-eyebrow', d.stack.eyebrow);
-    setHtml('#stack .section-title', d.stack.titleHtml);
-    setListText('.stack-row h4', d.stack.rowTitles);
-    setListText('.stack-row p', d.stack.rowBodies);
+    // Offload preview
+    setText('.offload-preview-title', d.offload.title);
+    setText('.offload-preview-state', d.offload.state);
+    setText('.offload-preview-rate', d.offload.rate);
 
     // Feedback
     setText('#feedback .section-eyebrow', d.feedback.eyebrow);
@@ -1738,7 +1415,6 @@
 
     // Final CTA
     setHtml('.final-cta h2', d.finalCta.titleHtml);
-    setText('.final-cta-body', d.finalCta.body);
     setListText('.final-cta-actions .btn', d.finalCta.actions);
 
     // Active button state
@@ -1766,6 +1442,11 @@
   });
 
   applyLang(detectInitialLang());
+</script>
+
+<script type="module">
+  import { initDownloads } from './downloads.js';
+  initDownloads(DEFAULT_DOWNLOAD_TARGETS);
 </script>
 
 <!-- ─────────── GLASS BLOB SHADER ─────────── -->

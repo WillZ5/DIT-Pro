@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
-import { safeInvoke, isTauri } from "../../utils/tauriCompat";
+import { useState } from "react";
+import { safeInvoke, isTauri, IS_NAS, pickNasPath, DEMO_MHL_FOLDER, DEMO_MHL_MANIFEST } from "../../utils/tauriCompat";
+import { pathBasename } from "../../utils/pathDisplay";
 import { useI18n } from "../../i18n";
 import type { CommandResult, MhlVerifyOptions, MhlVerifyReport } from "../../types";
 
@@ -7,10 +8,6 @@ function formatDuration(seconds: number): string {
   if (!seconds || seconds < 0.01) return "< 0.01s";
   if (seconds < 1) return `${seconds.toFixed(2)}s`;
   return `${seconds.toFixed(1)}s`;
-}
-
-function basename(path: string): string {
-  return path.split(/[/\\]/).filter(Boolean).pop() || path;
 }
 
 export function MhlVerifyView() {
@@ -23,33 +20,42 @@ export function MhlVerifyView() {
   const [report, setReport] = useState<MhlVerifyReport | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const canVerify = path.trim().length > 0 && !verifying;
+  const manifestSelected = /\.mhl$/i.test(path.trim());
+  const chainCheck = !manifestSelected && chainOnly;
+  const allGenerations = !manifestSelected && !chainCheck && verifyAllGenerations;
+  const generationEnabled = !manifestSelected && !chainCheck && !allGenerations;
+  const requestedGeneration = generationEnabled && generation !== "" ? Number(generation) : null;
+  const invalidGeneration = requestedGeneration !== null && (
+    !Number.isInteger(requestedGeneration) || requestedGeneration < 1 || requestedGeneration > 4294967295
+  );
+  const canVerify = path.trim().length > 0 && !verifying && !invalidGeneration;
 
-  const statusLabel = useMemo(() => {
-    if (!report) return t.mhlVerify.resultReady;
-    return report.summary.success ? t.mhlVerify.resultPass : t.mhlVerify.resultFail;
-  }, [report, t.mhlVerify.resultFail, t.mhlVerify.resultPass, t.mhlVerify.resultReady]);
-
-  const handleSelectFolder = async () => {
-    if (isTauri()) {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const selected = await open({ directory: true, title: t.mhlVerify.selectFolder });
-      if (selected) setPath(selected as string);
-    } else {
-      setPath("/Volumes/RAID_SHUTTLE_01");
-    }
+  const clearResult = () => {
+    setReport(null);
+    setError(null);
   };
 
-  const handleSelectManifest = async () => {
-    if (isTauri()) {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const selected = await open({
-        title: t.mhlVerify.selectManifest,
-        filters: [{ name: "ASC MHL", extensions: ["mhl"] }],
-      });
-      if (selected) setPath(selected as string);
-    } else {
-      setPath("/Volumes/RAID_SHUTTLE_01/ascmhl/0001_Demo_2026-03-28_120000Z.mhl");
+  const selectPath = async (directory: boolean) => {
+    try {
+      let selected: string | null;
+      if (IS_NAS) {
+        selected = await pickNasPath("destination", directory
+          ? { title: t.mhlVerify.selectFolder }
+          : { title: t.mhlVerify.selectManifest, extensions: ["mhl"] });
+      } else if (isTauri()) {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        selected = directory
+          ? await open({ directory: true, title: t.mhlVerify.selectFolder })
+          : await open({ title: t.mhlVerify.selectManifest, filters: [{ name: "ASC MHL", extensions: ["mhl"] }] });
+      } else {
+        selected = directory ? DEMO_MHL_FOLDER : DEMO_MHL_MANIFEST;
+      }
+      if (selected) {
+        clearResult();
+        setPath(selected);
+      }
+    } catch (err) {
+      setError(String(err));
     }
   };
 
@@ -59,11 +65,10 @@ export function MhlVerifyView() {
     setError(null);
     setReport(null);
 
-    const parsedGeneration = generation.trim() === "" ? null : Number(generation);
     const options: MhlVerifyOptions = {
-      chainOnly,
-      verifyAllGenerations,
-      generation: Number.isFinite(parsedGeneration) && parsedGeneration ? parsedGeneration : null,
+      chainOnly: chainCheck,
+      verifyAllGenerations: allGenerations,
+      generation: requestedGeneration,
     };
 
     try {
@@ -98,26 +103,28 @@ export function MhlVerifyView() {
       </div>
 
       {error && (
-        <div className="error-banner">
+        <div className="error-banner" role="alert">
           <span>{error}</span>
           <button onClick={() => setError(null)}>{t.common.dismiss}</button>
         </div>
       )}
 
       <div className="settings-sections">
-        <section className="settings-section">
+        <section className="settings-section" onChange={clearResult}>
           <h3>{t.mhlVerify.pathLabel}</h3>
           <div className="path-selector">
             <input
               type="text"
+              aria-label={t.mhlVerify.pathLabel}
+              disabled={verifying}
               value={path}
               onChange={(event) => setPath(event.target.value)}
               placeholder={t.mhlVerify.pathPlaceholder}
             />
-            <button className="btn-secondary" onClick={handleSelectFolder}>
+            <button className="btn-secondary" onClick={() => selectPath(true)} disabled={verifying}>
               {t.mhlVerify.selectFolder}
             </button>
-            <button className="btn-secondary" onClick={handleSelectManifest}>
+            <button className="btn-secondary" onClick={() => selectPath(false)} disabled={verifying}>
               {t.mhlVerify.selectManifest}
             </button>
           </div>
@@ -126,7 +133,8 @@ export function MhlVerifyView() {
             <label className="checkbox-label">
               <input
                 type="checkbox"
-                checked={chainOnly}
+                checked={chainCheck}
+                disabled={verifying || manifestSelected}
                 onChange={(event) => setChainOnly(event.target.checked)}
               />
               <span>
@@ -137,9 +145,9 @@ export function MhlVerifyView() {
             <label className="checkbox-label">
               <input
                 type="checkbox"
-                checked={verifyAllGenerations}
+                checked={allGenerations}
                 onChange={(event) => setVerifyAllGenerations(event.target.checked)}
-                disabled={chainOnly || generation.trim() !== ""}
+                disabled={verifying || manifestSelected || chainCheck || generation !== ""}
               />
               <span>
                 {t.mhlVerify.verifyAllGenerations}
@@ -151,48 +159,46 @@ export function MhlVerifyView() {
               <input
                 type="number"
                 min="1"
-                value={generation}
+                max="4294967295"
+                step="1"
+                aria-invalid={invalidGeneration || undefined}
+                aria-describedby={invalidGeneration ? "mhl-generation-error" : undefined}
+                value={generationEnabled ? generation : ""}
                 onChange={(event) => setGeneration(event.target.value)}
                 placeholder={t.mhlVerify.generationPlaceholder}
-                disabled={chainOnly || verifyAllGenerations}
+                disabled={verifying || !generationEnabled}
               />
             </label>
           </div>
+          {invalidGeneration && <p id="mhl-generation-error" role="alert">{t.mhlVerify.generationRange}</p>}
+          {manifestSelected && <p>{t.mhlVerify.manifestScope}</p>}
         </section>
 
-        <section className="settings-section">
-          <h3>{t.mhlVerify.resultReady}</h3>
-          <div className="mhl-summary-grid">
-            <div className={`mhl-result-card ${report?.summary.success ? "mhl-result-card--pass" : report ? "mhl-result-card--fail" : ""}`}>
-              <span>{statusLabel}</span>
-              <strong>{report ? basename(report.summary.path) : "--"}</strong>
+        <section className="settings-section" aria-busy={verifying}>
+          <h3>{t.mhlVerify.resultTitle}</h3>
+          {!report && <p role="status">{verifying ? t.mhlVerify.verifying : t.mhlVerify.emptyResult}</p>}
+          {report && (
+            <div className="mhl-summary-grid">
+              <div className={`mhl-result-card ${report.summary.success ? "mhl-result-card--pass" : "mhl-result-card--fail"}`}>
+                <span>{formatDuration(report.summary.durationSecs)}</span>
+                <strong role="status">{report.summary.success ? t.mhlVerify.resultPass : t.mhlVerify.resultFail}</strong>
+              </div>
+              <div className="mhl-result-card">
+                <span>{t.mhlVerify.chain}</span>
+                <strong>{report.summary.mode === "manifest" ? t.mhlVerify.notChecked : `${report.summary.chainValid}/${report.summary.chainEntries}`}</strong>
+                {report.summary.chainEntries > 0 && <small>{report.summary.chainInvalid} {t.mhlVerify.invalid}</small>}
+              </div>
+              <div className="mhl-result-card">
+                <span>{t.mhlVerify.files}</span>
+                <strong>{report.summary.chainOnly ? t.mhlVerify.notChecked : `${report.summary.passed}/${report.summary.totalFiles}`}</strong>
+                {!report.summary.chainOnly && <small>{report.summary.failed} {t.mhlVerify.failed} · {report.summary.missing} {t.mhlVerify.missing}</small>}
+              </div>
+              <div className="mhl-result-card">
+                <span>{t.mhlVerify.issues}</span>
+                <strong>{report.issues.length}</strong>
+              </div>
             </div>
-            <div className="mhl-result-card">
-              <span>{t.mhlVerify.chain}</span>
-              <strong>
-                {report
-                  ? `${report.summary.chainValid}/${report.summary.chainEntries || report.summary.chainValid}`
-                  : "--"}
-              </strong>
-              {report && <small>{report.summary.chainInvalid} {t.mhlVerify.invalid}</small>}
-            </div>
-            <div className="mhl-result-card">
-              <span>{t.mhlVerify.files}</span>
-              <strong>
-                {report ? `${report.summary.passed}/${report.summary.totalFiles}` : "--"}
-              </strong>
-              {report && (
-                <small>
-                  {report.summary.failed} {t.mhlVerify.failed} · {report.summary.missing} {t.mhlVerify.missing}
-                </small>
-              )}
-            </div>
-            <div className="mhl-result-card">
-              <span>{t.mhlVerify.issues}</span>
-              <strong>{report ? report.issues.length : "--"}</strong>
-              {report && <small>{formatDuration(report.summary.durationSecs)}</small>}
-            </div>
-          </div>
+          )}
 
           {report && (
             <div className="mhl-meta-row">
@@ -222,7 +228,7 @@ export function MhlVerifyView() {
                   {report.chainResults.map((result) => (
                     <tr key={`${result.generation}-${result.manifestPath}`}>
                       <td>{result.generation}</td>
-                      <td><code>{basename(result.manifestPath)}</code></td>
+                      <td><code>{pathBasename(result.manifestPath)}</code></td>
                       <td>
                         <span className={`report-status ${result.valid ? "report-status--ok" : "report-status--error"}`}>
                           {result.valid ? t.mhlVerify.valid : t.mhlVerify.invalid}
@@ -260,7 +266,7 @@ export function MhlVerifyView() {
                       <tr key={`${issue.kind}-${issue.relPath || issue.manifestPath}-${index}`}>
                         <td>{issue.kind}</td>
                         <td>{issue.generation ?? "--"}</td>
-                        <td><code>{issue.relPath || basename(issue.manifestPath || "")}</code></td>
+                        <td><code>{issue.relPath || pathBasename(issue.manifestPath || "")}</code></td>
                         <td>{issue.algorithm || "--"}</td>
                         <td>{issue.message}</td>
                       </tr>

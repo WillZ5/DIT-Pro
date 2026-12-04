@@ -4,6 +4,7 @@
 pub mod camera;
 pub mod checkpoint;
 pub mod cloud_sync;
+#[cfg(feature = "desktop")]
 pub mod commands;
 pub mod config;
 pub mod copy_engine;
@@ -14,26 +15,38 @@ pub mod error_log;
 pub mod hash_engine;
 pub mod io_scheduler;
 pub mod mhl;
+#[cfg(feature = "desktop")]
 pub mod notify;
 pub mod preset;
 pub mod report;
+#[cfg(any(feature = "desktop", feature = "nas"))]
 pub mod rushes_log;
+#[cfg(feature = "desktop")]
 pub mod tray;
 pub mod version;
 pub mod volume;
 pub mod workflow;
 
+#[cfg(feature = "desktop")]
 use std::collections::HashMap;
+#[cfg(feature = "desktop")]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "desktop")]
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "desktop")]
 use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(feature = "desktop")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+#[cfg(feature = "desktop")]
 use tauri::{Emitter, Manager};
 
+#[cfg(feature = "desktop")]
 use commands::AppState;
+#[cfg(feature = "desktop")]
 use io_scheduler::IoScheduler;
 
 /// Monotonic millisecond timestamp for quit hold detection
+#[cfg(feature = "desktop")]
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -42,22 +55,27 @@ fn now_ms() -> u64 {
 }
 
 /// Timestamp of the first ⌘Q press in the current sequence
+#[cfg(feature = "desktop")]
 static QUIT_FIRST_MS: AtomicU64 = AtomicU64::new(0);
 /// Timestamp of the most recent ⌘Q event (updated on every key repeat)
+#[cfg(feature = "desktop")]
 static QUIT_LAST_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Tauri command: get application version info
+#[cfg(feature = "desktop")]
 #[tauri::command]
 fn get_app_version() -> version::VersionInfo {
     version::VersionInfo::current()
 }
 
 /// Tauri command: check for updates (GitHub → Gitee fallback)
+#[cfg(feature = "desktop")]
 #[tauri::command]
 async fn check_for_update() -> Result<version::UpdateCheckResult, String> {
     version::check_for_update().await
 }
 
+#[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -104,14 +122,18 @@ pub fn run() {
             };
             app.manage(state);
 
-            // Intercept window close (red X) — hide to tray instead of quitting
+            // Keep active transfers running when the user closes the window.
             if let Some(main_window) = app.get_webview_window("main") {
                 let app_handle_close = app.handle().clone();
                 main_window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
-                        // Hide window — user can reopen via tray or dock icon
                         if let Some(w) = app_handle_close.get_webview_window("main") {
+                            // Some Linux desktops have no status notifier host.
+                            // Keep the window available from the task switcher.
+                            #[cfg(target_os = "linux")]
+                            let _ = w.minimize();
+                            #[cfg(not(target_os = "linux"))]
                             let _ = w.hide();
                         }
                     }

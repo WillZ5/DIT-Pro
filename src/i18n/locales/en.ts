@@ -3,10 +3,10 @@ const en = {
   // ─── App Shell ──────────────────────────────────────────────────────
   app: {
     title: "DIT Pro",
-    subtitle: "Material Offload",
+    subtitle: "Footage offload",
     demo: "DEMO",
     demoBanner:
-      "Browser preview mode — using mock data. Run in Tauri for full functionality.",
+      "Browser preview uses sample data. Use the desktop app to connect drives and copy footage.",
     quitConfirmTitle: "Quit DIT Pro?",
     quitConfirmMessage: "Are you sure you want to quit DIT Pro?",
     quitConfirmMessageActive:
@@ -19,6 +19,9 @@ const en = {
 
   // ─── Navigation ─────────────────────────────────────────────────────
   nav: {
+    workspace: "Workspace",
+    delivery: "Verification & delivery",
+    system: "System",
     jobs: "Jobs",
     volumes: "Volumes",
     presets: "Presets",
@@ -49,15 +52,44 @@ const en = {
     used: "used",
     total: "Total",
     copiedToClipboard: "Copied to clipboard",
+    nasManagedOptions: "NAS uses XXH64 and SHA-256, reads back each destination, and writes ASC MHL. Destinations are copied independently in order.",
+    nasManagedSettings: "NAS engine and device settings are managed by the server. Language, report format and sound settings remain available.",
+    nasBrowserDownload: "Reports download through this browser.",
+    nasWaitingForSource: "Waiting for source storage",
+    downloadStarted: "Download started",
+  },
+
+  nas: {
+    connect: "Connect to DIT Pro",
+    token: "NAS access token",
+    tokenRejected: "The NAS access token was rejected.",
+    connectionError: "Couldn't connect to the NAS service.",
+    selectDirectory: "Select a directory",
+    selectFile: "Select an MHL manifest",
+    parentDirectory: "Go up",
+    emptyDirectory: "This directory contains no selectable items.",
+    useDirectory: "Choose this directory",
+    retry: "Retry",
   },
 
   // ─── Jobs View ──────────────────────────────────────────────────────
   jobs: {
     title: "Jobs",
+    allJobs: "All jobs",
+    runningJobs: "Running",
+    attentionJobs: "Needs attention",
+    finishedJobs: "Completed",
+    noMatchingJobs: "No jobs in this view",
+    jobListFailed: "Could not load the job list.",
+    conflictCheckFailed: "Could not check the destinations for existing files.",
+    actionFailed: "The job action failed.",
+    phaseTranscoding: "Transcoding",
+    phaseCloudSync: "Cloud sync",
     newOffload: "+ New Offload",
     starting: "Starting...",
     // New offload dialog
     dialogTitle: "New Offload",
+    defaultsFallback: "Could not load saved defaults. Review the options before starting.",
     jobName: "Job Name",
     jobNamePlaceholder: "e.g. Day 1 A-Cam",
     sourceCard: "Source Card / Directory",
@@ -84,7 +116,7 @@ const en = {
     speedPriorityHint: "Speed priority enabled: cascade order is determined by measured write speed.",
     speedPriorityBenchmarking: "Measuring write speed...",
     cascadeInfo:
-      'Cascade mode: Files copy to <strong>{dest}</strong> first (fastest), then cascade to {count} secondary destination(s). Source card is freed sooner.',
+      'Files copy to {dest} first, then to {count} secondary destination(s).',
     // Empty state
     noJobs: "No active jobs",
     noJobsHint: 'Insert a card and click "New Offload" to start copying.',
@@ -210,10 +242,12 @@ const en = {
     unmounted: "Unmounted",
     critical: "CRITICAL",
     low: "LOW",
-    networkStorage: "Network Storage",
+    mounted: "Mounted",
     unknownCapacity: "Unknown capacity",
-    networkNoLimit: "No capacity limit",
-    openInFinder: "Click to open in Finder",
+    openVolume: "Open in file manager",
+    scanFailed: "Could not scan volumes",
+    lastScan: "Showing the last successful scan.",
+    openFailed: "Could not open this volume",
     quickCopy: "Copy From",
   },
 
@@ -275,6 +309,7 @@ const en = {
     colDestination: "Destination",
     reportSavedTo: "Report saved to:",
     exportReport: "Export Report",
+    exportFailed: "Could not export report",
     chooseLocation: "Choose Location",
     chooseFormat: "Choose Format",
   },
@@ -452,7 +487,7 @@ const en = {
     title: "Update Available",
     message: "DIT Pro {latest} is available. Current version: {current}.",
     newVersion: "Update",
-    download: "Download latest version",
+    download: "Download official release",
     dismiss: "Dismiss",
   },
   // ─── Rushes Log ──────────────────────────────────────────────────────
@@ -521,6 +556,11 @@ const en = {
     verifyAllGenerationsDesc: "Default verifies only the latest generation",
     generation: "Generation",
     generationPlaceholder: "Latest",
+    resultTitle: "Verification result",
+    emptyResult: "Run a verification to see the result.",
+    notChecked: "Not checked",
+    manifestScope: "A single manifest verifies its listed media. Select the media folder to verify its chain.",
+    generationRange: "Enter a whole generation number from 1 to 4294967295.",
     resultPass: "PASS",
     resultFail: "FAIL",
     resultReady: "Ready",

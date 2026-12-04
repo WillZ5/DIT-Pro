@@ -2,7 +2,11 @@
 
 [English](ROADMAP.md) | [中文](ROADMAP_CN.md)
 
-This document tracks planned product and engineering work for the current release line. Changelogs only describe shipped work; this file describes work that still needs implementation and validation.
+This document tracks product and engineering progress and planned work for the current release line.
+
+## Local beta.4
+
+The macOS and Windows packages embed the same React interface used by the Docker web workspace. Docker validation covered mounted directory selection, real multi-destination offloads, presets, MHL, reports, rushes logs and restart recovery on ARM64 and emulated x86-64. The next platform checks are native desktop installation and launch, and a deployment test on TerraMaster hardware covering directory permissions, storage and restart behavior. See the [beta.4 milestone](MILESTONES.md#v200-beta4---shared-desktop-ui-on-macos-windows-and-docker).
 
 ## Current Position
 

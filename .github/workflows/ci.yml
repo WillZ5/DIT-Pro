@@ -2,7 +2,7 @@ name: CI - Build & Test
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, codex/release-2.0.0]
   pull_request:
     branches: [main]
 
@@ -66,6 +66,12 @@ jobs:
             esac
           done <<< "$changed_files"
 
+          if [[ "$GITHUB_REF" == 'refs/heads/codex/release-2.0.0' ]]; then
+            app=true
+            rust=true
+            website=true
+          fi
+
           {
             echo "app=$app"
             echo "rust=$rust"
@@ -107,30 +113,16 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-${{ matrix.os }}-cargo-
 
-      - name: Check formatting
+      - name: Qualify desktop without external media
         if: needs.changes.outputs.rust == 'true'
-        run: cargo fmt --all --check
-        working-directory: src-tauri
+        run: python scripts/qualify.py --suite desktop
 
-      - name: Clippy lints
-        if: needs.changes.outputs.rust == 'true'
-        run: cargo clippy --all-targets -- -D warnings
-        working-directory: src-tauri
-
-      - name: Run unit tests
-        if: needs.changes.outputs.rust == 'true'
-        run: cargo test --lib --verbose
-        working-directory: src-tauri
-
-      - name: Run integration tests
-        if: needs.changes.outputs.rust == 'true'
-        run: cargo test --tests --verbose
-        working-directory: src-tauri
-
-      - name: Run doc tests
-        if: needs.changes.outputs.rust == 'true'
-        run: cargo test --doc --verbose
-        working-directory: src-tauri
+      - name: Save qualification logs
+        if: always() && needs.changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-checks-${{ matrix.os }}
+          path: output/qualification/
 
   # ─── Release Build Benchmark ───────────────────────────────────────
   benchmark:
@@ -165,7 +157,7 @@ jobs:
 
   # ─── Frontend Type Check ───────────────────────────────────────────
   frontend:
-    name: Frontend Type Check
+    name: Desktop UI checks
     needs: changes
     runs-on: macos-latest
     steps:
@@ -187,9 +179,20 @@ jobs:
         if: needs.changes.outputs.app == 'true'
         run: npm ci
 
-      - name: TypeScript type check
+      - name: Install Chromium
         if: needs.changes.outputs.app == 'true'
-        run: npx tsc --noEmit
+        run: npx playwright install chromium
+
+      - name: Qualify frontend and browser workflows
+        if: needs.changes.outputs.app == 'true'
+        run: python3 scripts/qualify.py --suite ui
+
+      - name: Save UI qualification logs
+        if: always() && needs.changes.outputs.app == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-checks
+          path: output/qualification/
 
   # ─── Website Check ─────────────────────────────────────────────────
   website:
@@ -215,50 +218,37 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f website/index.html
-
           python3 - <<'PY'
           import pathlib
           import re
           import subprocess
           import tempfile
 
-          html_path = pathlib.Path("website/index.html")
-          html = html_path.read_text(encoding="utf-8")
-
-          required_markers = [
-              'name="ditpro-stable-version"',
-              'data-download-channel="stable"',
-              'data-download-channel="beta"',
-          ]
-          missing = [marker for marker in required_markers if marker not in html]
-          if missing:
-              raise SystemExit(f"Missing website markers: {', '.join(missing)}")
-
-          scripts = re.findall(
-              r"<script(?![^>]*\bsrc=)([^>]*)>(.*?)</script>",
-              html,
-              flags=re.IGNORECASE | re.DOTALL,
-          )
-          if not scripts:
-              raise SystemExit("No inline scripts found in website/index.html")
-
           with tempfile.TemporaryDirectory() as tmp:
               tmp_path = pathlib.Path(tmp)
-              checked = 0
-              for index, (attrs, code) in enumerate(scripts, start=1):
-                  type_match = re.search(r"type=[\"']([^\"']+)[\"']", attrs, re.IGNORECASE)
-                  script_type = type_match.group(1).lower() if type_match else ""
-                  if script_type in {"importmap", "application/json"}:
-                      continue
+              for page in ("index.html", "index-v3.html"):
+                  html = (pathlib.Path("website") / page).read_text(encoding="utf-8")
+                  required_markers = ('name="ditpro-stable-version"', 'data-download-channel="stable"', "from './downloads.js'")
+                  for marker in required_markers:
+                      if marker not in html:
+                          raise SystemExit(f"{page}: missing {marker}")
+                  if 'data-download-channel="beta"' in html:
+                      raise SystemExit(f"{page}: prerelease downloads cannot be listed on the official website")
 
-                  is_module = script_type == "module"
-                  script_path = tmp_path / f"inline-{index}{'.mjs' if is_module else '.js'}"
-                  script_path.write_text(code, encoding="utf-8")
-                  subprocess.run(["node", "--check", str(script_path)], check=True)
-                  checked += 1
+                  scripts = re.findall(r"<script(?![^>]*\bsrc=)([^>]*)>(.*?)</script>", html, re.IGNORECASE | re.DOTALL)
+                  for index, (attrs, code) in enumerate(scripts, start=1):
+                      type_match = re.search(r"type=[\"']([^\"']+)[\"']", attrs, re.IGNORECASE)
+                      script_type = type_match.group(1).lower() if type_match else ""
+                      if script_type in {"importmap", "application/json"}:
+                          continue
 
-          print(f"Validated {checked} inline website JavaScript block(s).")
+                      extension = ".mjs" if script_type == "module" else ".js"
+                      script_path = tmp_path / f"{page}-{index}{extension}"
+                      script_path.write_text(code, encoding="utf-8")
+                      subprocess.run(["node", "--check", str(script_path)], check=True)
+
+          subprocess.run(["node", "--check", "website/downloads.js"], check=True)
+          print("Validated both official download pages and the shared download script.")
           PY
 
   # ─── Universal macOS DMG Build ─────────────────────────────────────
@@ -302,19 +292,48 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-universal-
 
-      - name: Install Tauri CLI
-        if: needs.changes.outputs.app == 'true'
-        run: cargo install tauri-cli --version 2.10.1 --locked
-
       - name: Build Universal macOS app
         if: needs.changes.outputs.app == 'true'
-        run: cargo tauri build --target universal-apple-darwin
+        run: npx --yes --package @tauri-apps/cli@2.10.1 tauri build --target universal-apple-darwin --bundles app,dmg --ci
         env:
           TAURI_SIGNING_PRIVATE_KEY: ""
 
       - name: Verify Universal binary
         if: needs.changes.outputs.app == 'true'
         run: file target/universal-apple-darwin/release/dit-pro
+
+      - name: Verify macOS application startup
+        if: github.ref == 'refs/heads/codex/release-2.0.0' && needs.changes.outputs.app == 'true'
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          bundle='target/universal-apple-darwin/release/bundle/macos/DIT Pro.app'
+          info="$bundle/Contents/Info.plist"
+          binary=$(plutil -extract CFBundleExecutable raw -o - "$info")
+          identifier=$(plutil -extract CFBundleIdentifier raw -o - "$info")
+          database="$HOME/Library/Application Support/$identifier/dit-pro.db"
+          log="$RUNNER_TEMP/dit-pro-macos-startup.log"
+          test ! -e "$database"
+
+          "$bundle/Contents/MacOS/$binary" > "$log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            if ! kill -0 "$app_pid" 2>/dev/null; then
+              break
+            fi
+            if [[ -s "$database" ]] && sqlite_result=$(sqlite3 -readonly "$database" "PRAGMA quick_check; SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('jobs', 'copy_tasks');" 2>/dev/null) && [[ "$sqlite_result" == $'ok\n2' ]]; then
+              sleep 1
+              kill -0 "$app_pid"
+              echo 'Verified native macOS startup and initialization of the job database.'
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$log"
+          echo 'DIT Pro did not initialize a valid SQLite database while running.' >&2
+          exit 1
 
       - name: Upload Universal DMG
         if: needs.changes.outputs.app == 'true'
@@ -369,19 +388,83 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-windows-
 
-      - name: Install Tauri CLI
-        if: needs.changes.outputs.app == 'true'
-        run: cargo install tauri-cli --version 2.10.1 --locked
-
       - name: Build Windows app
         if: needs.changes.outputs.app == 'true'
-        run: cargo tauri build
+        run: npx --yes --package @tauri-apps/cli@2.10.1 tauri build --target x86_64-pc-windows-msvc --bundles nsis --ci
         env:
           TAURI_SIGNING_PRIVATE_KEY: ""
+
+      - name: Verify the installed Windows application
+        if: needs.changes.outputs.app == 'true'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $config = Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json
+          $installerName = "$($config.productName)_$($config.version)_x64-setup.exe"
+          $installers = @(Get-ChildItem -LiteralPath target/x86_64-pc-windows-msvc/release/bundle/nsis -Filter '*.exe' -File)
+          if ($installers.Count -ne 1 -or $installers[0].Name -ne $installerName) {
+            throw "Expected exactly one x64 NSIS installer named $installerName."
+          }
+
+          $install = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            throw "Silent per-user installer exited with code $($install.ExitCode)."
+          }
+
+          $appDir = Join-Path $env:LOCALAPPDATA $config.productName
+          $program = Join-Path $appDir 'dit-pro.exe'
+          $dataDir = Join-Path $env:APPDATA $config.identifier
+          $database = Join-Path $dataDir 'dit-pro.db'
+          if (!(Test-Path -LiteralPath $program -PathType Leaf) -or (Test-Path -LiteralPath $database)) {
+            throw 'Installer did not produce a fresh current-user installation.'
+          }
+
+          $app = Start-Process -FilePath $program -WorkingDirectory $appDir -PassThru
+          $windowAvailable = $false
+          $desktopSession = [Environment]::UserInteractive
+          try {
+            $deadline = (Get-Date).AddSeconds(90)
+            do {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) {
+                throw "DIT Pro exited during startup with code $($app.ExitCode)."
+              }
+              $windowAvailable = $app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq $config.productName
+              $databaseAvailable = Test-Path -LiteralPath $database -PathType Leaf
+            } until (($databaseAvailable -and (!$desktopSession -or $windowAvailable)) -or (Get-Date) -gt $deadline)
+            if (!$databaseAvailable -or ($desktopSession -and !$windowAvailable)) {
+              throw "App startup incomplete (SQLite: $databaseAvailable, desktop session: $desktopSession, main window: $windowAvailable)."
+            }
+
+            $checkDatabase = @'
+          import sqlite3
+          import sys
+          from pathlib import Path
+
+          uri = Path(sys.argv[1]).resolve().as_uri() + '?mode=ro'
+          with sqlite3.connect(uri) as database:
+              if database.execute('PRAGMA quick_check').fetchone() != ('ok',):
+                  raise SystemExit('App database failed SQLite integrity check')
+              tables = {row[0] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+              if not {'jobs', 'copy_tasks'}.issubset(tables):
+                  raise SystemExit('App database is missing core tables')
+          '@
+            python -c $checkDatabase $database
+            if ($LASTEXITCODE -ne 0) {
+              throw 'The installed app did not initialize a valid SQLite database.'
+            }
+            Write-Host "Validated silent per-user installation, app launch and SQLite. Main window detected: $windowAvailable."
+          } finally {
+            if (!$app.HasExited) {
+              Stop-Process -Id $app.Id -Force
+            }
+          }
 
       - name: Upload NSIS Installer
         if: needs.changes.outputs.app == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: DIT-Pro-windows-installer
-          path: target/release/bundle/nsis/*.exe
+          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error

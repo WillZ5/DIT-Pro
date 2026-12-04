@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { JobsView } from "./views/JobsView/JobsView";
 import { VolumeView } from "./views/VolumeView/VolumeView";
 import { ReportView } from "./views/ReportView/ReportView";
@@ -10,68 +10,69 @@ import { safeInvoke, IS_DEMO, isTauri } from "./utils/tauriCompat";
 import { subscribeActiveJobCount } from "./state/activeJobCount";
 import { useI18n } from "./i18n";
 import type { ViewType, VersionInfo } from "./types";
+import brandMark from "../website/dit-pro-negative.svg";
 import "./App.css";
 
 // ─── SVG Icon Components ──────────────────────────────────────────────────
 
-function IconJobs({ active }: { active: boolean }) {
+function IconJobs() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-      <rect x="2" y="3" width="14" height="12" rx="2" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" />
-      <path d="M2 7h14" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" />
-      <path d="M6 7V4" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M12 7V4" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M5.5 10.5h3" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" />
+      <rect x="2" y="3" width="14" height="12" rx="2" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M2 7h14" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M6 7V4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M12 7V4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M5.5 10.5h3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
 
-function IconVolumes({ active }: { active: boolean }) {
+function IconVolumes() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-      <rect x="2" y="4" width="14" height="10" rx="2" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" />
-      <circle cx="13" cy="9" r="1" fill={active ? "#60a5fa" : "currentColor"} />
-      <path d="M5 7h5" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M5 11h3" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" />
+      <rect x="2" y="4" width="14" height="10" rx="2" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="13" cy="9" r="1" fill="currentColor" />
+      <path d="M5 7h5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M5 11h3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
 
-function IconPresets({ active }: { active: boolean }) {
+function IconPresets() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-      <path d="M3 4.5h12M3 9h12M3 13.5h12" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx="6" cy="4.5" r="1.5" fill={active ? "#60a5fa" : "currentColor"} />
-      <circle cx="12" cy="9" r="1.5" fill={active ? "#60a5fa" : "currentColor"} />
-      <circle cx="8" cy="13.5" r="1.5" fill={active ? "#60a5fa" : "currentColor"} />
+      <path d="M3 4.5h12M3 9h12M3 13.5h12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="6" cy="4.5" r="1.5" fill="currentColor" />
+      <circle cx="12" cy="9" r="1.5" fill="currentColor" />
+      <circle cx="8" cy="13.5" r="1.5" fill="currentColor" />
     </svg>
   );
 }
 
-function IconReports({ active }: { active: boolean }) {
+function IconReports() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-      <rect x="3" y="2" width="12" height="14" rx="1.5" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" />
-      <path d="M6 6h6M6 9h6M6 12h3" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" />
+      <rect x="3" y="2" width="12" height="14" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M6 6h6M6 9h6M6 12h3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
 
-function IconRushesLog({ active }: { active: boolean }) {
+function IconRushesLog() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-      <rect x="2" y="2" width="14" height="14" rx="2" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" />
-      <path d="M5 6h8M5 9h6M5 12h4" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx="14" cy="12" r="2" fill={active ? "#60a5fa" : "currentColor"} />
+      <rect x="2" y="2" width="14" height="14" rx="2" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M5 6h8M5 9h6M5 12h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="14" cy="12" r="2" fill="currentColor" />
     </svg>
   );
 }
 
-function IconMhlVerify({ active }: { active: boolean }) {
+function IconMhlVerify() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-      <path d="M9 2.5l5 1.8v4.1c0 3.2-1.9 5.7-5 7.1-3.1-1.4-5-3.9-5-7.1V4.3l5-1.8z" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinejoin="round" />
-      <path d="M6.7 9.1l1.5 1.5 3.2-3.4" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M9 2.5l5 1.8v4.1c0 3.2-1.9 5.7-5 7.1-3.1-1.4-5-3.9-5-7.1V4.3l5-1.8z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M6.7 9.1l1.5 1.5 3.2-3.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -98,17 +99,38 @@ function IconWebsite() {
   );
 }
 
-function IconSettings({ active }: { active: boolean }) {
+function IconSettings() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-      <circle cx="9" cy="9" r="2.5" stroke={active ? "#60a5fa" : "currentColor"} strokeWidth="1.5" />
+      <circle cx="9" cy="9" r="2.5" stroke="currentColor" strokeWidth="1.5" />
       <path
         d="M9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.7 3.7l1.4 1.4M12.9 12.9l1.4 1.4M3.7 14.3l1.4-1.4M12.9 5.1l1.4-1.4"
-        stroke={active ? "#60a5fa" : "currentColor"}
+        stroke="currentColor"
         strokeWidth="1.3"
         strokeLinecap="round"
       />
     </svg>
+  );
+}
+
+function ShellDialog({ title, onClose, children }: {
+  title: string;
+  onClose?: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  return (
+    <dialog ref={ref} aria-label={title} className="dialog-overlay shell-dialog"
+      onCancel={(event) => { event.preventDefault(); onClose?.(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose?.(); }}>
+      {children}
+    </dialog>
   );
 }
 
@@ -165,14 +187,20 @@ function App() {
     }
   };
 
-  const navItems: { id: ViewType; label: string; Icon: React.FC<{ active: boolean }> }[] = [
-    { id: "jobs", label: t.nav.jobs, Icon: IconJobs },
-    { id: "volumes", label: t.nav.volumes, Icon: IconVolumes },
-    { id: "presets", label: t.nav.presets, Icon: IconPresets },
-    { id: "reports", label: t.nav.reports, Icon: IconReports },
-    { id: "rushesLog", label: t.nav.rushesLog, Icon: IconRushesLog },
-    { id: "mhlVerify", label: t.nav.mhlVerify, Icon: IconMhlVerify },
-    { id: "settings", label: t.nav.settings, Icon: IconSettings },
+  const navGroups: { label: string; items: { id: ViewType; label: string; Icon: React.FC }[] }[] = [
+    { label: t.nav.workspace, items: [
+      { id: "jobs", label: t.nav.jobs, Icon: IconJobs },
+      { id: "volumes", label: t.nav.volumes, Icon: IconVolumes },
+      { id: "presets", label: t.nav.presets, Icon: IconPresets },
+    ] },
+    { label: t.nav.delivery, items: [
+      { id: "reports", label: t.nav.reports, Icon: IconReports },
+      { id: "rushesLog", label: t.nav.rushesLog, Icon: IconRushesLog },
+      { id: "mhlVerify", label: t.nav.mhlVerify, Icon: IconMhlVerify },
+    ] },
+    { label: t.nav.system, items: [
+      { id: "settings", label: t.nav.settings, Icon: IconSettings },
+    ] },
   ];
 
   useEffect(() => {
@@ -181,13 +209,15 @@ function App() {
 
   useEffect(() => {
     if (!isTauri()) return;
+    let disposed = false;
     let unlisten: (() => void) | null = null;
     const setup = async () => {
       const { listen } = await import("@tauri-apps/api/event");
       unlisten = await listen("show-about", () => setShowAbout(true));
+      if (disposed) unlisten();
     };
     setup();
-    return () => { unlisten?.(); };
+    return () => { disposed = true; unlisten?.(); };
   }, []);
 
   // Check for updates on startup (non-blocking)
@@ -231,15 +261,18 @@ function App() {
   // frontend just shows/hides the toast via events.
   useEffect(() => {
     if (!isTauri()) return;
+    let disposed = false;
     let unlistenShow: (() => void) | null = null;
     let unlistenHide: (() => void) | null = null;
     const setup = async () => {
       const { listen } = await import("@tauri-apps/api/event");
       unlistenShow = await listen("quit-hint-show", () => setShowQuitHint(true));
+      if (disposed) { unlistenShow(); return; }
       unlistenHide = await listen("quit-hint-hide", () => setShowQuitHint(false));
+      if (disposed) unlistenHide();
     };
     setup();
-    return () => { unlistenShow?.(); unlistenHide?.(); };
+    return () => { disposed = true; unlistenShow?.(); unlistenHide?.(); };
   }, []);
 
   return (
@@ -247,13 +280,7 @@ function App() {
       <nav className="sidebar">
         <div className="sidebar-header">
           <div className="brand">
-            <div className="brand-icon">
-              <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-                <rect x="1" y="1" width="20" height="20" rx="4" stroke="#60a5fa" strokeWidth="1.5" />
-                <path d="M6 7h10M6 11h10M6 15h6" stroke="#60a5fa" strokeWidth="1.5" strokeLinecap="round" />
-                <circle cx="17" cy="15" r="2" fill="#60a5fa" />
-              </svg>
-            </div>
+            <img className="brand-icon" src={brandMark} alt="" />
             <div className="brand-text">
               <h1 className="app-title">{t.app.title}</h1>
               <span className="brand-subtitle">{t.app.subtitle}</span>
@@ -261,31 +288,32 @@ function App() {
           </div>
         </div>
 
-        <ul className="nav-list">
-          {navItems.map((item) => {
-            const isActive = currentView === item.id;
-            return (
-              <li key={item.id}>
-                <button
-                  className={`nav-item ${isActive ? "active" : ""}`}
-                  onClick={() => setCurrentView(item.id)}
-                >
-                  <span className="nav-icon">
-                    <item.Icon active={isActive} />
-                  </span>
-                  <span className="nav-label">{item.label}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="nav-groups">
+          {navGroups.map((group) => (
+            <section key={group.label} className="nav-group" aria-label={group.label}>
+              <h2 className="nav-heading">{group.label}</h2>
+              <ul className="nav-list">
+                {group.items.map(({ id, label, Icon }) => (
+                  <li key={id}>
+                    <button className={`nav-item ${currentView === id ? "active" : ""}`}
+                      aria-current={currentView === id ? "page" : undefined}
+                      aria-label={label} title={label} onClick={() => setCurrentView(id)}>
+                      <span className="nav-icon" aria-hidden="true"><Icon /></span>
+                      <span className="nav-label">{label}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
 
         <div className="sidebar-feedback">
-          <button className="nav-item website-btn" onClick={handleWebsite}>
+          <button className="nav-item website-btn" aria-label={t.nav.website} title={t.nav.website} onClick={handleWebsite}>
             <span className="nav-icon"><IconWebsite /></span>
             <span className="nav-label">{t.nav.website}</span>
           </button>
-          <button className="nav-item feedback-btn" onClick={handleFeedback}>
+          <button className="nav-item feedback-btn" aria-label={t.nav.feedback} title={t.nav.feedback} onClick={handleFeedback}>
             <span className="nav-icon"><IconFeedback /></span>
             <span className="nav-label">{t.nav.feedback}</span>
           </button>
@@ -301,8 +329,8 @@ function App() {
                 </svg>
               </span>
               <span className="update-label">{t.update.newVersion} {updateInfo.latestVersion}</span>
-              <span className="update-dismiss" onClick={(e) => { e.stopPropagation(); handleUpdateDismiss(); }} title={t.update.dismiss}>x</span>
             </button>
+            <button className="update-dismiss" onClick={handleUpdateDismiss} aria-label={t.update.dismiss}>×</button>
           </div>
         )}
 
@@ -313,14 +341,15 @@ function App() {
               {versionInfo.channel.toUpperCase()}
             </span>
           )}
-          <span
+          <button
             className="version"
+            aria-label={t.about.title}
             title={versionInfo?.fullString || ""}
             onClick={() => setShowAbout(true)}
-            style={{ cursor: "pointer" }}
+            disabled={!versionInfo}
           >
             v{versionInfo?.fullString?.split("+")[0] || versionInfo?.version || "\u2014"}
-          </span>
+          </button>
         </div>
       </nav>
 
@@ -339,13 +368,15 @@ function App() {
         {currentView === "presets" && <PresetsView />}
         {currentView === "reports" && <ReportView />}
         {currentView === "rushesLog" && <RushesLogView />}
-        {currentView === "mhlVerify" && <MhlVerifyView />}
+        <div style={{ display: currentView === "mhlVerify" ? "contents" : "none" }}>
+          <MhlVerifyView />
+        </div>
         {currentView === "settings" && <SettingsView />}
       </main>
 
       {/* Beta warning dialog — only for non-stable channels */}
       {showBetaWarning && versionInfo && versionInfo.channel !== "stable" && (
-        <div className="dialog-overlay">
+        <ShellDialog title={t.betaWarning.title}>
           <div className="dialog dialog--sm" onClick={(e) => e.stopPropagation()}>
             <div className="dialog-header">
               <h3>{t.betaWarning.title}</h3>
@@ -365,16 +396,16 @@ function App() {
               </button>
             </div>
           </div>
-        </div>
+        </ShellDialog>
       )}
 
       {/* Update dialog */}
       {showUpdateDialog && updateInfo && (
-        <div className="dialog-overlay" onClick={() => setShowUpdateDialog(false)}>
+        <ShellDialog title={t.update.title} onClose={() => setShowUpdateDialog(false)}>
           <div className="dialog dialog--sm" onClick={(e) => e.stopPropagation()}>
             <div className="dialog-header">
               <h3>{t.update.title}</h3>
-              <button className="dialog-close" onClick={() => setShowUpdateDialog(false)}>x</button>
+              <button className="dialog-close" aria-label={t.common.close} onClick={() => setShowUpdateDialog(false)}>×</button>
             </div>
             <div className="dialog-body">
               <p>
@@ -392,12 +423,12 @@ function App() {
               </button>
             </div>
           </div>
-        </div>
+        </ShellDialog>
       )}
 
       {/* About dialog */}
       {showAbout && versionInfo && (
-        <div className="dialog-overlay" onClick={() => setShowAbout(false)}>
+        <ShellDialog title={t.about.title} onClose={() => setShowAbout(false)}>
           <div className="dialog dialog--sm" onClick={(e) => e.stopPropagation()}>
             <div className="dialog-header">
               <h3>{t.about.title}</h3>
@@ -442,7 +473,7 @@ function App() {
               </button>
             </div>
           </div>
-        </div>
+        </ShellDialog>
       )}
 
       {/* Hold-to-quit hint toast — Edge-style Cmd+Q behavior */}

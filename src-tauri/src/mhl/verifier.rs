@@ -141,12 +141,15 @@ pub fn verify_mhl_path(path: &Path, options: MhlVerifyOptions) -> Result<MhlVeri
 }
 
 fn verify_directory(root: &Path, options: &MhlVerifyOptions) -> Result<MhlVerifyReport> {
-    let ascmhl_dir = root.join(ASCMHL_DIR_NAME);
-    if !ascmhl_dir.exists() {
-        bail!("No ascmhl/ directory found in: {}", root.display());
+    let media_root = root.canonicalize()?;
+    let ascmhl_dir = media_root.join(ASCMHL_DIR_NAME);
+    let ascmhl_type = fs::symlink_metadata(&ascmhl_dir)
+        .with_context(|| format!("Cannot access ascmhl/ directory in {}", root.display()))?;
+    if !ascmhl_type.is_dir() {
+        bail!("Expected an ascmhl/ directory in: {}", root.display());
     }
 
-    let chain_path = ascmhl_dir.join(CHAIN_FILE_NAME);
+    let chain_path = resolve_manifest_file_path(&ascmhl_dir, CHAIN_FILE_NAME)?;
     if !chain_path.exists() {
         bail!("No ascmhl_chain.xml found in: {}", ascmhl_dir.display());
     }
@@ -162,7 +165,7 @@ fn verify_directory(root: &Path, options: &MhlVerifyOptions) -> Result<MhlVerify
     let mut chain_results = Vec::new();
 
     for entry in &chain {
-        let manifest_path = ascmhl_dir.join(&entry.path);
+        let manifest_path = resolve_manifest_file_path(&ascmhl_dir, &entry.path)?;
         let result = verify_chain_entry(&manifest_path, &entry.reference_hash);
         match result {
             Ok((valid, actual_hash)) => {
@@ -221,11 +224,11 @@ fn verify_directory(root: &Path, options: &MhlVerifyOptions) -> Result<MhlVerify
     if !options.chain_only {
         let generations = select_generations(&chain, options)?;
         for entry in generations {
-            let manifest_path = ascmhl_dir.join(&entry.path);
+            let manifest_path = resolve_manifest_file_path(&ascmhl_dir, &entry.path)?;
             let manifest_entries = parse_manifest_file(&manifest_path)?;
             summary.verified_generations.push(entry.sequence_nr);
             verify_manifest_entries(
-                root,
+                &media_root,
                 &manifest_path,
                 entry.sequence_nr,
                 &manifest_entries,
@@ -246,6 +249,11 @@ fn verify_single_manifest(
     manifest_path: &Path,
     options: &MhlVerifyOptions,
 ) -> Result<MhlVerifyReport> {
+    if options.chain_only || options.verify_all_generations || options.generation.is_some() {
+        bail!(
+            "Select the media folder containing ascmhl/ to verify its chain or choose generations"
+        );
+    }
     let root = manifest_path
         .parent()
         .and_then(|p| {
@@ -255,18 +263,16 @@ fn verify_single_manifest(
                 Some(p)
             }
         })
-        .unwrap_or_else(|| Path::new("."));
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .canonicalize()?;
 
     let mut summary = MhlVerifySummary::new(manifest_path, "manifest", options.chain_only);
     let mut issues = Vec::new();
 
     let entries = parse_manifest_file(manifest_path)?;
 
-    if options.chain_only {
-        summary.total_files = entries.len();
-    } else {
-        verify_manifest_entries(root, manifest_path, 0, &entries, &mut summary, &mut issues);
-    }
+    verify_manifest_entries(&root, manifest_path, 0, &entries, &mut summary, &mut issues);
 
     Ok(MhlVerifyReport {
         summary,
@@ -393,7 +399,7 @@ fn verify_manifest_entries(
     }
 }
 
-fn resolve_manifest_file_path(root: &Path, rel_path: &str) -> Result<PathBuf> {
+fn resolve_manifest_file_path(canonical_root: &Path, rel_path: &str) -> Result<PathBuf> {
     let path = Path::new(rel_path);
     if path.is_absolute() {
         bail!("Manifest path must be relative: {}", rel_path);
@@ -412,7 +418,23 @@ fn resolve_manifest_file_path(root: &Path, rel_path: &str) -> Result<PathBuf> {
         bail!("Manifest path is empty");
     }
 
-    Ok(root.join(safe_path))
+    let path = canonical_root.join(safe_path);
+    match fs::metadata(&path) {
+        Ok(metadata) => {
+            if !metadata.is_file() {
+                bail!("Expected a regular file: {}", path.display());
+            }
+            if !path.canonicalize()?.starts_with(canonical_root) {
+                bail!(
+                    "File is outside the selected media directory: {}",
+                    path.display()
+                );
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(path)
 }
 
 fn generation_option(generation: u32) -> Option<u32> {
@@ -449,18 +471,31 @@ fn parse_chain_file(path: &Path) -> Result<Vec<ChainEntry>> {
 fn parse_chain_xml(xml_bytes: &[u8]) -> Result<Vec<ChainEntry>> {
     let mut reader = Reader::from_reader(xml_bytes);
     reader.trim_text(true);
+    reader.expand_empty_elements(true);
 
     let mut entries = Vec::new();
     let mut current_entry: Option<ChainEntry> = None;
     let mut current_element = String::new();
     let mut buf = Vec::new();
+    let mut root_seen = false;
+    let mut depth = 0;
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
+                if depth == 0 {
+                    if root_seen || name != "ascmhldirectory" {
+                        bail!("Expected a single MHL chain root");
+                    }
+                    root_seen = true;
+                }
+                depth += 1;
                 match name.as_str() {
                     "hashlist" => {
+                        if current_entry.is_some() {
+                            bail!("Unexpected nested manifest reference in MHL chain");
+                        }
                         let mut sequence_nr = 0;
                         for attr in e.attributes().flatten() {
                             if attr.key.as_ref() == b"sequencenr" {
@@ -481,7 +516,7 @@ fn parse_chain_xml(xml_bytes: &[u8]) -> Result<Vec<ChainEntry>> {
                 }
             }
             Ok(Event::Text(ref e)) => {
-                let text = e.unescape().unwrap_or_default().to_string();
+                let text = e.unescape()?.into_owned();
                 if let Some(ref mut entry) = current_entry {
                     match current_element.as_str() {
                         "path" => entry.path = text,
@@ -494,10 +529,14 @@ fn parse_chain_xml(xml_bytes: &[u8]) -> Result<Vec<ChainEntry>> {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 if name == "hashlist" {
                     if let Some(entry) = current_entry.take() {
+                        if entry.path.is_empty() || entry.reference_hash.is_empty() {
+                            bail!("Incomplete manifest reference in MHL chain");
+                        }
                         entries.push(entry);
                     }
                 }
                 current_element.clear();
+                depth -= 1;
             }
             Ok(Event::Eof) => break,
             Err(e) => {
@@ -512,18 +551,45 @@ fn parse_chain_xml(xml_bytes: &[u8]) -> Result<Vec<ChainEntry>> {
         buf.clear();
     }
 
+    if !root_seen || depth != 0 {
+        bail!("Missing or incomplete MHL chain root");
+    }
     Ok(entries)
 }
 
 fn parse_manifest_file(path: &Path) -> Result<Vec<ManifestFileEntry>> {
     let content =
         fs::read(path).with_context(|| format!("Failed to read manifest: {}", path.display()))?;
-    parse_manifest_xml(&content)
+    parse_manifest_xml(&content).map_err(|e| anyhow::anyhow!("{}: {}", path.display(), e))
+}
+
+/// Match a sealed generation to the complete, independently checked NAS checkpoint.
+pub fn matches_file_inventory(
+    path: &Path,
+    expected: &HashMap<String, HashMap<HashAlgorithm, String>>,
+) -> Result<bool> {
+    let entries = parse_manifest_file(path)?;
+    if entries.len() != expected.len() {
+        return Ok(false);
+    }
+    let mut seen = std::collections::HashSet::new();
+    Ok(entries.iter().all(|entry| {
+        seen.insert(&entry.path)
+            && expected.get(&entry.path).is_some_and(|hashes| {
+                entry.hashes.len() == hashes.len()
+                    && entry.hashes.iter().all(|(algorithm, hash)| {
+                        hashes
+                            .get(algorithm)
+                            .is_some_and(|digest| digest.eq_ignore_ascii_case(hash))
+                    })
+            })
+    }))
 }
 
 fn parse_manifest_xml(xml_bytes: &[u8]) -> Result<Vec<ManifestFileEntry>> {
     let mut reader = Reader::from_reader(xml_bytes);
     reader.trim_text(true);
+    reader.expand_empty_elements(true);
 
     let mut entries = Vec::new();
     let mut buf = Vec::new();
@@ -533,11 +599,20 @@ fn parse_manifest_xml(xml_bytes: &[u8]) -> Result<Vec<ManifestFileEntry>> {
     let mut current_hashes: HashMap<HashAlgorithm, String> = HashMap::new();
     let mut current_element = String::new();
     let mut current_algo: Option<HashAlgorithm> = None;
+    let mut depth = 0;
+    let mut saw_root = false;
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
+                if depth == 0 {
+                    if saw_root || name != "hashlist" {
+                        bail!("Expected a single MHL hashlist");
+                    }
+                    saw_root = true;
+                }
+                depth += 1;
                 match name.as_str() {
                     "hashes" => in_hashes_section = true,
                     "hash" if in_hashes_section => {
@@ -556,7 +631,7 @@ fn parse_manifest_xml(xml_bytes: &[u8]) -> Result<Vec<ManifestFileEntry>> {
                 }
             }
             Ok(Event::Text(ref e)) => {
-                let text = e.unescape().unwrap_or_default().to_string();
+                let text = e.unescape()?.into_owned();
                 if current_element == "path" && in_hash_block {
                     current_file_path = text;
                 } else if let Some(algo) = current_algo {
@@ -567,12 +642,16 @@ fn parse_manifest_xml(xml_bytes: &[u8]) -> Result<Vec<ManifestFileEntry>> {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 match name.as_str() {
                     "hash" if in_hash_block => {
-                        if !current_file_path.is_empty() && !current_hashes.is_empty() {
-                            entries.push(ManifestFileEntry {
-                                path: current_file_path.clone(),
-                                hashes: current_hashes.clone(),
-                            });
+                        if current_file_path.is_empty() {
+                            bail!("MHL file entry has no path");
                         }
+                        if current_hashes.is_empty() {
+                            bail!("No supported file hash for {}", current_file_path);
+                        }
+                        entries.push(ManifestFileEntry {
+                            path: std::mem::take(&mut current_file_path),
+                            hashes: std::mem::take(&mut current_hashes),
+                        });
                         in_hash_block = false;
                     }
                     "hashes" => in_hashes_section = false,
@@ -580,6 +659,7 @@ fn parse_manifest_xml(xml_bytes: &[u8]) -> Result<Vec<ManifestFileEntry>> {
                 }
                 current_element.clear();
                 current_algo = None;
+                depth -= 1;
             }
             Ok(Event::Eof) => break,
             Err(e) => {
@@ -594,6 +674,12 @@ fn parse_manifest_xml(xml_bytes: &[u8]) -> Result<Vec<ManifestFileEntry>> {
         buf.clear();
     }
 
+    if depth != 0 {
+        bail!("Incomplete MHL manifest");
+    }
+    if entries.is_empty() {
+        bail!("No media file hashes to verify in MHL manifest");
+    }
     Ok(entries)
 }
 
@@ -710,23 +796,40 @@ mod tests {
     }
 
     #[test]
-    fn chain_only_single_manifest_reports_parseable_files() {
+    fn chain_only_requires_a_directory_with_chain_references() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("test.mhl");
         fs::write(&manifest, sample_manifest_xml("abc")).unwrap();
 
-        let report = verify_mhl_path(
+        let result = verify_mhl_path(
             &manifest,
             MhlVerifyOptions {
                 chain_only: true,
                 ..Default::default()
             },
-        )
-        .unwrap();
+        );
+        assert!(result.is_err());
+    }
 
-        assert!(report.summary.success);
-        assert_eq!(report.summary.total_files, 1);
-        assert_eq!(report.summary.passed, 0);
+    #[test]
+    fn incomplete_or_unverifiable_manifests_do_not_pass() {
+        let valid = sample_manifest_xml("abc");
+        let unverifiable_entry = "<hash><path>Clips/second.mov</path><other>123</other></hash>";
+        let invalid_manifests = [
+            "<hashlist><hashes/></hashlist>".to_string(),
+            valid.replace("</hashes>", &format!("{unverifiable_entry}</hashes>")),
+            valid.replace("</hashes>", "<hash/></hashes>"),
+            valid.replace("</hashlist>", ""),
+        ];
+        for xml in invalid_manifests {
+            assert!(parse_manifest_xml(xml.as_bytes()).is_err(), "{xml}");
+        }
+    }
+
+    #[test]
+    fn truncated_chain_does_not_silently_drop_its_last_generation() {
+        let chain = b"<ascmhldirectory><hashlist sequencenr='1'><path>one.mhl</path><sha256>abc</sha256></hashlist><hashlist sequencenr='2'>";
+        assert!(parse_chain_xml(chain).is_err());
     }
 
     #[test]

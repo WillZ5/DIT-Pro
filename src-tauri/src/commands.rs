@@ -412,8 +412,8 @@ pub async fn list_volumes() -> Result<CommandResult<Vec<VolumeInfoResponse>>, St
             serial_number: vol.serial_number,
             is_mounted: vol.is_mounted,
             usage_percent,
-            is_low: vol.available_bytes < 10_737_418_240,
-            is_critical: vol.available_bytes < 1_073_741_824,
+            is_low: vol.total_bytes > 0 && vol.available_bytes < 10_737_418_240,
+            is_critical: vol.total_bytes > 0 && vol.available_bytes < 1_073_741_824,
         });
     }
 
@@ -465,6 +465,13 @@ pub fn reveal_in_finder(path: String) -> Result<CommandResult<bool>, String> {
             .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(p)
+            .spawn()
+            .map_err(|e| format!("Could not launch xdg-open: {e}"))?;
     }
     Ok(CommandResult::ok(true))
 }
@@ -1094,15 +1101,7 @@ pub async fn start_offload(
 
                 // Send email notification on completion
                 if email_settings.enabled {
-                    let event = NotifyEvent::OffloadCompleted {
-                        job_id: job_id_for_task.clone(),
-                        job_name: offload_name.clone(),
-                        file_count: result.total_files,
-                        total_bytes: result.total_bytes,
-                        duration_secs: result.duration_secs,
-                        mhl_generated: !result.mhl_paths.is_empty(),
-                        warnings: result.errors.clone(),
-                    };
+                    let event = NotifyEvent::from_offload_result(&result, &offload_name);
                     if let Err(e) =
                         notify::send_notification(&email_settings, &event, &notify_app_data_dir)
                             .await
@@ -1471,15 +1470,7 @@ pub async fn resume_offload(
                 );
 
                 if email_settings.enabled {
-                    let event = NotifyEvent::OffloadCompleted {
-                        job_id: job_id_for_task.clone(),
-                        job_name: offload_name.clone(),
-                        file_count: result.total_files,
-                        total_bytes: result.total_bytes,
-                        duration_secs: result.duration_secs,
-                        mhl_generated: !result.mhl_paths.is_empty(),
-                        warnings: result.errors.clone(),
-                    };
+                    let event = NotifyEvent::from_offload_result(&result, &offload_name);
                     if let Err(e) =
                         notify::send_notification(&email_settings, &event, &notify_app_data_dir)
                             .await
@@ -2056,15 +2047,7 @@ pub async fn rerun_offload(
                     result.duration_secs
                 );
                 if email_settings.enabled {
-                    let event = NotifyEvent::OffloadCompleted {
-                        job_id: job_id_for_task.clone(),
-                        job_name: offload_name.clone(),
-                        file_count: result.total_files,
-                        total_bytes: result.total_bytes,
-                        duration_secs: result.duration_secs,
-                        mhl_generated: !result.mhl_paths.is_empty(),
-                        warnings: result.errors.clone(),
-                    };
+                    let event = NotifyEvent::from_offload_result(&result, &offload_name);
                     if let Err(e) =
                         notify::send_notification(&email_settings, &event, &notify_app_data_dir)
                             .await

@@ -1,0 +1,33 @@
+.nas-runtime-dialog:not([open]) {
+  display: none;
+}
+
+.nas-picker-location {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.nas-picker-location > button {
+  flex-shrink: 0;
+}
+
+.nas-picker-location > code {
+  overflow-wrap: anywhere;
+  color: var(--color-muted);
+}
+
+.nas-picker-entries {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nas-picker-entries button {
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}

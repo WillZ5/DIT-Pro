@@ -5,9 +5,9 @@ const zh: TranslationKeys = {
   // ─── App Shell ──────────────────────────────────────────────────────
   app: {
     title: "DIT Pro",
-    subtitle: "素材转场",
+    subtitle: "素材转储",
     demo: "演示",
-    demoBanner: "浏览器预览模式 — 使用模拟数据。请在 Tauri 中运行以获得完整功能。",
+    demoBanner: "浏览器预览使用演示数据。连接存储设备和写入素材请使用桌面版。",
     quitConfirmTitle: "退出 DIT Pro？",
     quitConfirmMessage: "确定要退出 DIT Pro 吗？",
     quitConfirmMessageActive:
@@ -20,8 +20,11 @@ const zh: TranslationKeys = {
 
   // ─── Navigation ─────────────────────────────────────────────────────
   nav: {
+    workspace: "工作区",
+    delivery: "校验与交付",
+    system: "系统",
     jobs: "任务",
-    volumes: "卷宗",
+    volumes: "存储卷",
     presets: "预设",
     reports: "报告",
     rushesLog: "拍摄日志",
@@ -50,15 +53,44 @@ const zh: TranslationKeys = {
     used: "已用",
     total: "总计",
     copiedToClipboard: "已拷贝到剪切板",
+    nasManagedOptions: "NAS 使用 XXH64 和 SHA-256，逐个回读目标并写入 ASC MHL。各目标按顺序独立拷贝。",
+    nasManagedSettings: "NAS 的引擎和设备设置由服务器管理。这里可以调整语言、报告格式和提示音。",
+    nasBrowserDownload: "报告会通过当前浏览器下载。",
+    nasWaitingForSource: "等待源存储设备",
+    downloadStarted: "已开始下载",
+  },
+
+  nas: {
+    connect: "连接 DIT Pro",
+    token: "NAS 访问令牌",
+    tokenRejected: "NAS 拒绝了这个访问令牌。",
+    connectionError: "无法连接 NAS 服务。",
+    selectDirectory: "选择目录",
+    selectFile: "选择 MHL 清单",
+    parentDirectory: "上一级",
+    emptyDirectory: "此目录没有可选项目。",
+    useDirectory: "选择当前目录",
+    retry: "重试",
   },
 
   // ─── Jobs View ──────────────────────────────────────────────────────
   jobs: {
     title: "任务",
+    allJobs: "全部任务",
+    runningJobs: "进行中",
+    attentionJobs: "需处理",
+    finishedJobs: "已完成",
+    noMatchingJobs: "当前分类暂无任务",
+    jobListFailed: "无法加载任务列表。",
+    conflictCheckFailed: "无法检查目标目录中的同名文件。",
+    actionFailed: "任务操作失败。",
+    phaseTranscoding: "转码中",
+    phaseCloudSync: "云同步",
     newOffload: "+ 新建拷卡",
     starting: "启动中...",
     // New offload dialog
     dialogTitle: "新建拷卡任务",
+    defaultsFallback: "未能读取已保存的配置。请核对下方选项后再开始拷卡。",
     jobName: "任务名称",
     jobNamePlaceholder: "例如：Day 1 A机",
     sourceCard: "源卡 / 目录",
@@ -85,7 +117,7 @@ const zh: TranslationKeys = {
     speedPriorityHint: "已启用速度优先：级联拷贝将按实际写入速度自动排序。",
     speedPriorityBenchmarking: "正在测量写入速度...",
     cascadeInfo:
-      '级联模式：文件先拷贝至 <strong>{dest}</strong>（最快目标），再级联至 {count} 个次级目标。源卡可更早释放。',
+      '文件先拷贝到 {dest}，再拷贝到 {count} 个次级目标。',
     // Empty state
     noJobs: "暂无活跃任务",
     noJobsHint: '插入存储卡并点击"新建拷卡"开始拷贝。',
@@ -203,7 +235,7 @@ const zh: TranslationKeys = {
 
   // ─── Volumes View ───────────────────────────────────────────────────
   volumes: {
-    title: "卷宗",
+    title: "存储卷",
     refresh: "刷新",
     scanning: "扫描中...",
     noVolumes: "未检测到卷宗",
@@ -211,10 +243,12 @@ const zh: TranslationKeys = {
     unmounted: "未挂载",
     critical: "严重",
     low: "偏低",
-    networkStorage: "网络存储",
+    mounted: "已挂载",
     unknownCapacity: "容量未知",
-    networkNoLimit: "无容量限制",
-    openInFinder: "点击在访达中打开",
+    openVolume: "在文件管理器中打开",
+    scanFailed: "无法扫描存储卷",
+    lastScan: "当前显示上一次扫描成功的结果。",
+    openFailed: "无法打开此存储卷",
     quickCopy: "从此拷贝",
   },
 
@@ -276,6 +310,7 @@ const zh: TranslationKeys = {
     colDestination: "目标路径",
     reportSavedTo: "报告已保存至：",
     exportReport: "导出报告",
+    exportFailed: "报告导出失败",
     chooseLocation: "选择位置",
     chooseFormat: "选择格式",
   },
@@ -449,7 +484,7 @@ const zh: TranslationKeys = {
     title: "发现新版本",
     message: "DIT Pro {latest} 已发布。当前版本：{current}。",
     newVersion: "\u65b0\u7248\u672c",
-    download: "\u4e0b\u8f7d\u6700\u65b0\u7248\u672c",
+    download: "下载正式版",
     dismiss: "\u5ffd\u7565",
   },
   // ─── Rushes Log ──────────────────────────────────────────────────────
@@ -518,6 +553,11 @@ const zh: TranslationKeys = {
     verifyAllGenerationsDesc: "默认只校验最新世代",
     generation: "世代",
     generationPlaceholder: "最新",
+    resultTitle: "校验结果",
+    emptyResult: "开始校验后，结果将显示在这里。",
+    notChecked: "未校验",
+    manifestScope: "单个清单仅校验其中列出的素材。选择素材文件夹可校验监管链。",
+    generationRange: "请输入 1 至 4294967295 范围内的整数世代号。",
     resultPass: "通过",
     resultFail: "失败",
     resultReady: "待校验",

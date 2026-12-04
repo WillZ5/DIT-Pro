@@ -1,0 +1,34 @@
+services:
+  dit-nas:
+    image: ${DIT_NAS_IMAGE:-dit-pro-nas:2.0.0}
+    restart: unless-stopped
+    init: true
+    user: "${DIT_UID:-10001}:${DIT_GID:-10001}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "${DIT_BIND_IP:-127.0.0.1}:${DIT_WEB_PORT:-8787}:8080"
+    volumes:
+      - type: bind
+        source: ${DIT_CARD_DIR:?set DIT_CARD_DIR}
+        target: /cards
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DIT_ARCHIVE_DIR:?set DIT_ARCHIVE_DIR}
+        target: /archive
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DIT_STATE_DIR:?set DIT_STATE_DIR}
+        target: /state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DIT_SECRET_FILE:?set DIT_SECRET_FILE}
+        target: /run/secrets/dit_token
+        read_only: true
+        bind:
+          create_host_path: false

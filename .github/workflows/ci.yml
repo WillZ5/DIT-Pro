@@ -2,7 +2,7 @@ name: CI - Build & Test
 
 on:
   push:
-    branches: [main, develop, codex/release-2.0.0]
+    branches: [main, develop, 'codex/release-*']
   pull_request:
     branches: [main]
 
@@ -66,7 +66,7 @@ jobs:
             esac
           done <<< "$changed_files"
 
-          if [[ "$GITHUB_REF" == 'refs/heads/codex/release-2.0.0' ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/codex/release-* ]]; then
             app=true
             rust=true
             website=true
@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-14, windows-latest]
+        os: [macos-latest, macos-15-intel, windows-latest]
     steps:
       - name: Skip Rust tests
         if: needs.changes.outputs.rust != 'true'
@@ -303,7 +303,7 @@ jobs:
         run: file target/universal-apple-darwin/release/dit-pro
 
       - name: Verify macOS application startup
-        if: github.ref == 'refs/heads/codex/release-2.0.0' && needs.changes.outputs.app == 'true'
+        if: startsWith(github.ref, 'refs/heads/codex/release-') && needs.changes.outputs.app == 'true'
         shell: bash
         timeout-minutes: 3
         run: |

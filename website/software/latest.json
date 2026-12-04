@@ -1,20 +1,42 @@
 {
-  "tag_name": "v1.2.0",
-  "name": "v1.2.0 - Stable Release",
-  "body": "## DIT Pro v1.2.0 - Stable Release\n\nCurrent public stable build. v1.3.0 was skipped for personal development reasons; the active beta channel is v1.4.0-beta.11.",
-  "html_url": "https://github.com/WillZ5/DIT-Pro/releases/tag/v1.2.0",
-  "published_at": "2026-03-10T10:00:00Z",
-  "download_url": "https://ditpro.negdims.com/software/stable-DIT.Pro_1.2.0_universal.dmg",
+  "tag_name": "v2.0.0",
+  "body": "## Summary\n\nDIT Pro 2.0.0 brings the same offload interface to macOS, Windows, and Docker. The NAS workflow runs on the storage host and can resume the same archive after a container restart.\n\n## Changes\n\n- Use the shared Jobs, Volumes, Presets, Reports, Rushes Log, and MHL Verify views across desktop and Docker.\n- Browse mounted NAS directories, save workflow presets, and offload to multiple destinations with per-file progress, speed, and ETA.\n- Reuse verified files during recovery. Verify archives with ASC MHL and export offload reports.\n- Check only official releases for desktop updates. The official website offers GitHub downloads and same-origin fallback installers for macOS, Windows, and Linux x64.\n\n## Downloads\n\n| Platform | File |\n| --- | --- |\n| macOS Universal | `DIT.Pro_2.0.0_universal.dmg` |\n| Windows x64 | `DIT.Pro_2.0.0_x64-setup.exe` |\n| Debian / Ubuntu x64 | `DIT.Pro_2.0.0_amd64.deb` |\n| NAS Docker x86-64 | `dit-pro-nas_2.0.0_linux-amd64.tar` |\n| NAS Docker ARM64 | `dit-pro-nas_2.0.0_linux-arm64.tar` |\n\nSee the [NAS deployment guide](https://github.com/WillZ5/DIT-Pro/blob/v2.0.0/nas/README.md) for Compose and mounted directories.\n\n## Verification\n\n- `python3 scripts/qualify.py --suite desktop` passed on macOS ARM64, including 254 backend checks and 17 optimized stress checks.\n- `python3 scripts/qualify.py --suite ui` passed lint, production compilation, and 68 Chromium tests.\n- All 13 version-management tests passed, including RC-to-official update detection, official homepage fallback, and platform-specific installer metadata.\n- Browser checks covered 11 official download cases, including GitHub transport failure and same-origin backups on macOS, Windows, and Debian/Ubuntu x64.\n- A signed universal macOS package passed Apple notarization and Gatekeeper verification. The Debian package passed native installation and WebKit runtime checks.\n- Native ARM64 and x86-64 Linux runners completed two-destination NAS offloads and same-container recovery after a hard stop at 49.87%. Already verified files kept their inode, modification time, and SHA-256.\n- The Windows x64 installer passed native silent installation, main-window launch, and SQLite integrity checks. [Windows CI run](https://github.com/WillZ5/DIT-Pro/actions/runs/47309223926)\n- Mac ARM64, Intel Mac, and Windows passed their native Rust qualification. Linux passed its desktop, Debian installation, and dual-architecture NAS qualification. [Desktop qualification](https://github.com/WillZ5/DIT-Pro/actions/runs/47302960163), [Linux and NAS qualification](https://github.com/WillZ5/DIT-Pro/actions/runs/47302960257)\n\n## Known Issues\n\n- The Windows installer is unsigned. Windows SmartScreen may show a publisher warning.\n- NAS tests used synthetic cards on native Linux hosts. Physical TerraMaster deployments still need verification of the hardware and storage permissions.\n",
+  "html_url": "https://github.com/WillZ5/DIT-Pro/releases/tag/v2.0.0",
+  "published_at": "2026-12-04T09:54:54Z",
+  "download_url": "https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_universal.dmg",
   "channel": "stable",
-  "windows_download_url": "https://ditpro.negdims.com/software/stable-DIT.Pro_1.2.0_x64-setup.exe",
-  "macos_asset_name": "stable-DIT.Pro_1.2.0_universal.dmg",
-  "windows_asset_name": "stable-DIT.Pro_1.2.0_x64-setup.exe",
-  "macos_source_asset_name": "DIT.Pro_1.2.0_universal.dmg",
-  "windows_source_asset_name": "DIT.Pro_1.2.0_x64-setup.exe",
-  "skipped_versions": [
-    {
-      "version": "v1.3.0",
-      "reason": "Skipped for personal development reasons."
+  "name": "v2.0.0 - Shared Desktop and NAS Workspace",
+  "windows_download_url": "https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_x64-setup.exe",
+  "macos_asset_name": "stable-DIT.Pro_2.0.0_universal.dmg",
+  "windows_asset_name": "stable-DIT.Pro_2.0.0_x64-setup.exe",
+  "macos_source_asset_name": "DIT.Pro_2.0.0_universal.dmg",
+  "windows_source_asset_name": "DIT.Pro_2.0.0_x64-setup.exe",
+  "prerelease": false,
+  "assets": {
+    "macos": {
+      "name": "stable-DIT.Pro_2.0.0_universal.dmg",
+      "source_asset_name": "DIT.Pro_2.0.0_universal.dmg",
+      "source_url": "https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/DIT.Pro_2.0.0_universal.dmg",
+      "backup_relative_url": "./software/stable-DIT.Pro_2.0.0_universal.dmg",
+      "backup_absolute_url": "https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_universal.dmg",
+      "sha256": "c9569b0eb527309aac81ddf7e09e5b80429860e0b80d83d0111273c915911e24"
+    },
+    "windows": {
+      "name": "stable-DIT.Pro_2.0.0_x64-setup.exe",
+      "source_asset_name": "DIT.Pro_2.0.0_x64-setup.exe",
+      "source_url": "https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/DIT.Pro_2.0.0_x64-setup.exe",
+      "backup_relative_url": "./software/stable-DIT.Pro_2.0.0_x64-setup.exe",
+      "backup_absolute_url": "https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_x64-setup.exe",
+      "sha256": "679ae37175fff857a9d2bdc01221348504a48b17c4c7bf6cfa9689ab1ac06c4a"
+    },
+    "linux": {
+      "name": "stable-DIT.Pro_2.0.0_amd64.deb",
+      "source_asset_name": "DIT.Pro_2.0.0_amd64.deb",
+      "source_url": "https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/DIT.Pro_2.0.0_amd64.deb",
+      "backup_relative_url": "./software/stable-DIT.Pro_2.0.0_amd64.deb",
+      "backup_absolute_url": "https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_amd64.deb",
+      "sha256": "95c9e0c1cb141edea4d8165ed96ece6e62f5fd0f67c054cb2ed3d743c133adf2"
     }
-  ]
+  },
+  "linux_download_url": "https://ditpro.negdims.com/software/stable-DIT.Pro_2.0.0_amd64.deb"
 }

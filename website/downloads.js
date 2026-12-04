@@ -1,6 +1,7 @@
 const GITHUB_RELEASES = 'https://github.com/WillZ5/DIT-Pro/releases/download/';
 const GITHUB_TIMEOUT_MS = 2500;
 const MANIFEST_TIMEOUT_MS = 2500;
+const INSTALLER_SUFFIXES = { macos: /\.dmg$/i, windows: /\.(exe|msi)$/i, linux: /\.deb$/i };
 const COPY = {
   en: {
     openSource: 'Open source',
@@ -29,14 +30,14 @@ function defaultRelease(targets) {
 
 function installerName(value, platform) {
   if (typeof value !== 'string' || /[/\\?#%]/.test(value)) return null;
-  const suffix = platform === 'macos' ? /\.dmg$/i : /\.(exe|msi)$/i;
-  return suffix.test(value) ? value : null;
+  return INSTALLER_SUFFIXES[platform].test(value) ? value : null;
 }
 
 function manifestTargets(manifest, tag, platform, fallback) {
   const asset = manifest.assets?.[platform];
-  const file = installerName(asset?.name || manifest[`${platform}_asset_name`], platform);
-  const sourceFile = installerName(asset?.source_asset_name || manifest[`${platform}_source_asset_name`], platform);
+  const legacy = platform === 'linux' ? {} : manifest;
+  const file = installerName(asset?.name || legacy[`${platform}_asset_name`], platform);
+  const sourceFile = installerName(asset?.source_asset_name || legacy[`${platform}_source_asset_name`], platform);
   const releasePath = `${GITHUB_RELEASES}${encodeURIComponent(tag)}/`;
   const sourceUrl = asset?.source_url;
   const trustedSource = typeof sourceUrl === 'string' && sourceUrl.startsWith(releasePath)
@@ -56,6 +57,7 @@ function releaseFromManifest(manifest, fallback) {
     targets: {
       macos: manifestTargets(manifest, tag, 'macos', matchingFallback.macos),
       windows: manifestTargets(manifest, tag, 'windows', matchingFallback.windows),
+      linux: manifestTargets(manifest, tag, 'linux'),
     },
   };
 }
@@ -77,6 +79,19 @@ function prefersWebsiteDownload() {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const languages = [navigator.language, ...(navigator.languages || [])];
   return timezone === 'Asia/Shanghai' || languages.some(language => /^zh-(?:hans-)?cn(?:-|$)/i.test(language));
+}
+
+function desktopPlatform() {
+  const { platform, userAgent } = navigator;
+  const client = `${platform} ${userAgent}`;
+  if (/\b(?:Android|CrOS)\b/i.test(client)) return null;
+  if (/windows|win32|win64/i.test(client)) return 'windows';
+  if (/\blinux\b/i.test(client)) {
+    const linuxArchitecture = /\blinux\s+([\w-]+)/i;
+    const architecture = platform.match(linuxArchitecture)?.[1] || userAgent.match(linuxArchitecture)?.[1];
+    return /^(?:x86_64|amd64)$/i.test(architecture) ? 'linux' : null;
+  }
+  return 'macos';
 }
 
 async function githubIsReachable(url) {
@@ -124,7 +139,7 @@ function setText(selector, text) {
 }
 
 export async function initDownloads(defaultTargets) {
-  const platform = /windows|win32|win64/i.test(`${navigator.platform} ${navigator.userAgent}`) ? 'windows' : 'macos';
+  const platform = desktopPlatform();
   const useWebsite = prefersWebsiteDownload();
   const fallback = defaultRelease(defaultTargets.stable);
   let release = fallback;
@@ -136,10 +151,12 @@ export async function initDownloads(defaultTargets) {
     const copy = locale.startsWith('zh') ? COPY.zh : COPY.en;
     const tag = release?.tag || '';
     const targets = release?.targets[platform];
+    const linux = release?.targets.linux;
 
     setText('.hero-eyebrow-text', tag ? `${copy.openSource} · ${tag} · ${copy.official}` : copy.openSource);
     setText('[data-release-version]', tag);
     setText('[data-release-channel-label]', tag ? copy.official : '');
+    setText('[data-release-platforms]', linux?.local || linux?.github ? 'macOS · Win · Linux' : 'macOS · Win');
     setText('.final-cta-body', tag ? `${copy.official} ${tag}` : copy.openSource);
     if (tag) document.querySelector('meta[name="ditpro-stable-version"]')?.setAttribute('content', tag);
 

@@ -219,16 +219,41 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import hashlib
+          import json
           import pathlib
           import re
           import subprocess
           import tempfile
 
+          software = pathlib.Path("website/software")
+          official = json.loads((software / "latest.json").read_text(encoding="utf-8"))
+          legacy = json.loads((software / "latest-beta.json").read_text(encoding="utf-8"))
+          tag = official.get("tag_name", "")
+          if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or official.get("prerelease") or official != legacy:
+              raise SystemExit("Both update manifests must point to the same official release")
+
+          platforms = [("macos", "universal.dmg"), ("windows", "x64-setup.exe")]
+          if "linux" in official["assets"]:
+              platforms.append(("linux", "amd64.deb"))
+          for platform, suffix in platforms:
+              installer = f"DIT.Pro_{tag[1:]}_{suffix}"
+              backup = f"stable-{installer}"
+              asset = official["assets"][platform]
+              if asset["name"] != backup or asset["source_asset_name"] != installer:
+                  raise SystemExit(f"{platform}: installer filename does not match {tag}")
+              checksum = hashlib.sha256()
+              with (software / backup).open("rb") as contents:
+                  for chunk in iter(lambda: contents.read(1024 * 1024), b""):
+                      checksum.update(chunk)
+              if checksum.hexdigest() != asset["sha256"]:
+                  raise SystemExit(f"{backup}: installer checksum differs from the official manifest")
+
           with tempfile.TemporaryDirectory() as tmp:
               tmp_path = pathlib.Path(tmp)
               for page in ("index.html", "index-v3.html"):
                   html = (pathlib.Path("website") / page).read_text(encoding="utf-8")
-                  required_markers = ('name="ditpro-stable-version"', 'data-download-channel="stable"', "from './downloads.js'")
+                  required_markers = (f'name="ditpro-stable-version" content="{tag}"', 'data-download-channel="stable"', "from './downloads.js'")
                   for marker in required_markers:
                       if marker not in html:
                           raise SystemExit(f"{page}: missing {marker}")
@@ -267,8 +292,10 @@ jobs:
       - name: Install Rust toolchain
         if: needs.changes.outputs.app == 'true'
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install universal targets for the pinned toolchain
+        if: needs.changes.outputs.app == 'true'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Setup Node.js
         if: needs.changes.outputs.app == 'true'
@@ -389,6 +416,7 @@ jobs:
             ${{ runner.os }}-cargo-windows-
 
       - name: Build Windows app
+        id: windows_bundle
         if: needs.changes.outputs.app == 'true'
         run: npx --yes --package @tauri-apps/cli@2.10.1 tauri build --target x86_64-pc-windows-msvc --bundles nsis --ci
         env:
@@ -443,7 +471,7 @@ jobs:
           from pathlib import Path
 
           uri = Path(sys.argv[1]).resolve().as_uri() + '?mode=ro'
-          with sqlite3.connect(uri) as database:
+          with sqlite3.connect(uri, uri=True) as database:
               if database.execute('PRAGMA quick_check').fetchone() != ('ok',):
                   raise SystemExit('App database failed SQLite integrity check')
               tables = {row[0] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -462,7 +490,7 @@ jobs:
           }
 
       - name: Upload NSIS Installer
-        if: needs.changes.outputs.app == 'true'
+        if: always() && steps.windows_bundle.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: DIT-Pro-windows-installer

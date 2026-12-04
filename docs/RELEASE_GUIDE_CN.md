@@ -118,22 +118,22 @@ GitHub Release 资源命名：
 
 - `DIT.Pro_X.Y.Z_universal.dmg`
 - `DIT.Pro_X.Y.Z_x64-setup.exe`
+- `DIT.Pro_X.Y.Z_amd64.deb`
 
 Vercel 官网兜底资源命名：
 
 - `stable-DIT.Pro_X.Y.Z_universal.dmg`
 - `stable-DIT.Pro_X.Y.Z_x64-setup.exe`
-- `beta-DIT.Pro_X.Y.Z_universal.dmg`
-- `beta-DIT.Pro_X.Y.Z_x64-setup.exe`
+- `stable-DIT.Pro_X.Y.Z_amd64.deb`
 
 `website/software/` 是中国大陆下载兜底目录，不是垃圾目录。更新安装包时必须同步：
 
-- 对应 DMG/EXE 文件。
+- 对应 DMG、EXE 和 DEB 文件。
 - `website/software/latest.json` 与 `website/software/latest-beta.json`。
 - GitHub Release asset URL。
 - Vercel fallback URL。
 
-官网公开下载、桌面正式版和 RC 的更新检查都指向最新正式版。首页的 `ditpro-stable-version` 版本标记、`latest.json` 和两端安装包须一致。将正式版清单同步到 `latest-beta.json`，兼容仍读取该地址的旧测试版。RC 安装包供内部验收使用。发布后逐个核对 GitHub 和 Vercel 安装包的 SHA-256。
+官网公开下载、桌面正式版和 RC 的更新检查都指向最新正式版。首页的 `ditpro-stable-version` 版本标记、`latest.json` 和各平台安装包的版本须一致。将正式版清单同步到 `latest-beta.json`，兼容仍读取该地址的旧测试版。RC 安装包供内部验收使用。发布后逐个核对 GitHub 和 Vercel 安装包的 SHA-256。
 
 ## AI Agent 更新检查清单
 

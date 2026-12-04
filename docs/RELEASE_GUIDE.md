@@ -118,17 +118,17 @@ GitHub Release asset names:
 
 - `DIT.Pro_X.Y.Z_universal.dmg`
 - `DIT.Pro_X.Y.Z_x64-setup.exe`
+- `DIT.Pro_X.Y.Z_amd64.deb`
 
 Vercel website fallback asset names:
 
 - `stable-DIT.Pro_X.Y.Z_universal.dmg`
 - `stable-DIT.Pro_X.Y.Z_x64-setup.exe`
-- `beta-DIT.Pro_X.Y.Z_universal.dmg`
-- `beta-DIT.Pro_X.Y.Z_x64-setup.exe`
+- `stable-DIT.Pro_X.Y.Z_amd64.deb`
 
 `website/software/` is the mainland China download fallback directory, not cleanup junk. When updating installers, update:
 
-- The matching DMG/EXE files.
+- The matching DMG, EXE, and DEB files.
 - `website/software/latest.json` and `website/software/latest-beta.json`.
 - GitHub Release asset URLs.
 - Vercel fallback URLs.

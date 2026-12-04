@@ -1,0 +1,115 @@
+name: Official Windows package
+
+on:
+  push:
+    branches: [codex/package-win-2.0.0]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows NSIS Installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-windows-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-windows-
+
+      - name: Build Windows app
+        run: npx --yes --package @tauri-apps/cli@2.10.1 tauri build --target x86_64-pc-windows-msvc --bundles nsis --ci
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ""
+
+      - name: Verify the installed Windows application
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $config = Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json
+          $installerName = "$($config.productName)_$($config.version)_x64-setup.exe"
+          $installers = @(Get-ChildItem -LiteralPath target/x86_64-pc-windows-msvc/release/bundle/nsis -Filter '*.exe' -File)
+          if ($installers.Count -ne 1 -or $installers[0].Name -ne $installerName) {
+            throw "Expected exactly one x64 NSIS installer named $installerName."
+          }
+
+          $install = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            throw "Silent per-user installer exited with code $($install.ExitCode)."
+          }
+
+          $appDir = Join-Path $env:LOCALAPPDATA $config.productName
+          $program = Join-Path $appDir 'dit-pro.exe'
+          $dataDir = Join-Path $env:APPDATA $config.identifier
+          $database = Join-Path $dataDir 'dit-pro.db'
+          if (!(Test-Path -LiteralPath $program -PathType Leaf) -or (Test-Path -LiteralPath $database)) {
+            throw 'Installer did not produce a fresh current-user installation.'
+          }
+
+          $app = Start-Process -FilePath $program -WorkingDirectory $appDir -PassThru
+          $windowAvailable = $false
+          $desktopSession = [Environment]::UserInteractive
+          try {
+            $deadline = (Get-Date).AddSeconds(90)
+            do {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) {
+                throw "DIT Pro exited during startup with code $($app.ExitCode)."
+              }
+              $windowAvailable = $app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq $config.productName
+              $databaseAvailable = Test-Path -LiteralPath $database -PathType Leaf
+            } until (($databaseAvailable -and (!$desktopSession -or $windowAvailable)) -or (Get-Date) -gt $deadline)
+            if (!$databaseAvailable -or ($desktopSession -and !$windowAvailable)) {
+              throw "App startup incomplete (SQLite: $databaseAvailable, desktop session: $desktopSession, main window: $windowAvailable)."
+            }
+
+            $checkDatabase = @'
+          import sqlite3
+          import sys
+          from pathlib import Path
+
+          uri = Path(sys.argv[1]).resolve().as_uri() + '?mode=ro'
+          with sqlite3.connect(uri) as database:
+              if database.execute('PRAGMA quick_check').fetchone() != ('ok',):
+                  raise SystemExit('App database failed SQLite integrity check')
+              tables = {row[0] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+              if not {'jobs', 'copy_tasks'}.issubset(tables):
+                  raise SystemExit('App database is missing core tables')
+          '@
+            python -c $checkDatabase $database
+            if ($LASTEXITCODE -ne 0) {
+              throw 'The installed app did not initialize a valid SQLite database.'
+            }
+            Write-Host "Validated silent per-user installation, app launch and SQLite. Main window detected: $windowAvailable."
+          } finally {
+            if (!$app.HasExited) {
+              Stop-Process -Id $app.Id -Force
+            }
+          }
+
+      - name: Upload NSIS Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: DIT-Pro-windows-installer
+          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error

@@ -1,0 +1,58 @@
+name: Verify notarized macOS package
+
+on:
+  push:
+    branches: [codex/verify-mac-package-2.0.0]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Launch the signed public package on macOS
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: Download the exact asset from the release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/831402347" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/DIT.Pro_2.0.0_universal.dmg"
+          printf '%s  %s\n' 'c9569b0eb527309aac81ddf7e09e5b80429860e0b80d83d0111273c915911e24' "$RUNNER_TEMP/DIT.Pro_2.0.0_universal.dmg" | shasum -a 256 -c -
+      - name: Mount and run the notarized app on a clean macOS host
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg="$RUNNER_TEMP/DIT.Pro_2.0.0_universal.dmg"
+          mountpoint="$RUNNER_TEMP/ditpro-release-dmg"
+          mkdir "$mountpoint"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$dmg"
+          app="$mountpoint/DIT Pro.app"
+          logfile="$RUNNER_TEMP/dit-pro-startup.log"
+          app_pid=""
+          cleanup() {
+            if [ -n "$app_pid" ]; then kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true; fi
+            hdiutil detach "$mountpoint" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          xcrun stapler validate "$dmg"
+          codesign --verify --deep --strict "$app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/dit-pro"
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = 2.0.0
+          database="$HOME/Library/Application Support/com.ditpro.desktop/dit-pro.db"
+          test ! -e "$database"
+          "$app/Contents/MacOS/dit-pro" > "$logfile" 2>&1 &
+          app_pid=$!
+          for attempt in {1..60}; do
+            if ! kill -0 "$app_pid" 2>/dev/null; then break; fi
+            if [[ -s "$database" ]] && result=$(sqlite3 -readonly "$database" "PRAGMA quick_check; SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('jobs','copy_tasks');" 2>/dev/null) && [[ "$result" == $'ok\n2' ]]; then
+              sleep 1
+              kill -0 "$app_pid"
+              echo 'Verified the notarized 2.0.0 release asset, native app startup, and the SQLite job database.'
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$logfile"
+          exit 1

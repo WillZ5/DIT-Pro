@@ -4,7 +4,31 @@ Docker 打开的是 Mac 和 Windows 使用的同一套 DIT Pro 界面。首次�
 
 ## 准备镜像
 
-在铁威马上确认 Docker Engine、Docker Manager 已安装。查看 NAS 的处理器架构，`x86_64` 对应 `linux/amd64`，`aarch64` 对应 `linux/arm64`。选择与处理器匹配的本地镜像包 `dit-pro-nas_2.0.0_linux-amd64.tar` 或 `dit-pro-nas_2.0.0_linux-arm64.tar`。在 Docker Manager 的「镜像 → 本地镜像 → 导入」选择 tar 文件，随后配置下方的挂载目录。TOS 7 的对应应用名为 Container Manager。[TOS 7 官方说明](https://help.terra-master.com/docs/TOS7/application/container-manager/)
+在铁威马上确认 Docker Engine 和 Docker Manager 已安装。TOS 7 的对应应用名为 Container Manager。[TOS 7 官方说明](https://help.terra-master.com/docs/TOS7/application/container-manager/)
+
+### 从 GHCR 拉取 / Pull from GHCR
+
+在 NAS 或 Linux 部署主机上运行以下命令。Docker 会自动选择 AMD64 或 ARM64 镜像。
+
+Run the command on the NAS or Linux host. Docker selects the AMD64 or ARM64 image for the host automatically.
+
+```sh
+docker pull ghcr.io/willz5/dit-pro-nas:2.0.0
+```
+
+配置项目目录中的 `.env` 时，使用下面的镜像地址。
+
+Set this image in the deployment directory's `.env`.
+
+```dotenv
+DIT_NAS_IMAGE=ghcr.io/willz5/dit-pro-nas:2.0.0
+```
+
+### 导入 .tar 镜像 / Import a .tar archive
+
+NAS 无法访问 GHCR 时，下载与处理器匹配的 `dit-pro-nas_2.0.0_linux-amd64.tar`（x86_64）或 `dit-pro-nas_2.0.0_linux-arm64.tar`（aarch64）。在 Docker Manager 的「镜像 → 本地镜像 → 导入」选择 tar 文件，或用 `docker image load -i <文件名>` 导入。`.env` 使用 `DIT_NAS_IMAGE=dit-pro-nas:2.0.0`。[下载和校验](https://ditpro.negdims.com/docker/?lang=zh)
+
+If the NAS cannot reach GHCR, select the matching AMD64 or ARM64 archive. Load it under **Images → Local Images** in Docker Manager or run `docker image load -i <filename>`. Set `DIT_NAS_IMAGE=dit-pro-nas:2.0.0` in `.env`. [Downloads and checksums](https://ditpro.negdims.com/docker/?lang=en)
 
 自行从源码构建时，在有 Docker Buildx 的电脑上从仓库根目录执行。下面以 x86 型号为例，ARM64 型号请替换 `--platform` 的值。
 
@@ -42,6 +66,8 @@ docker save -o dit-pro-nas_2.0.0_linux-amd64.tar dit-pro-nas:2.0.0
 
 将 `nas/compose.yaml` 复制至 NAS 的项目目录，并在同一目录创建 `.env`。将下列示例值替换为实际路径。为方便 Docker Manager 导入，可先在安装了 Docker Compose V2 的环境里用 `docker compose --env-file .env -f compose.yaml config > docker-compose.yml` 展开配置，再上传生成的 YAML。展开文件仅包含令牌文件路径。
 
+以下示例使用导入的 .tar 镜像。从 GHCR 拉取时，把 `DIT_NAS_IMAGE` 改为 `ghcr.io/willz5/dit-pro-nas:2.0.0`。
+
 ```dotenv
 DIT_CARD_DIR=/Volume1/Footage/Cards
 DIT_ARCHIVE_DIR=/Volume1/Footage/Archive
@@ -73,7 +99,7 @@ ssh -N -L 8787:127.0.0.1:8787 nas-user@nas-host
 
 ## 从现有 NAS 镜像升级
 
-导入 2.0.0 镜像，把项目中的 `DIT_NAS_IMAGE` 改为 `dit-pro-nas:2.0.0`，保留原来的四个宿主机挂载路径、账户权限和令牌。停止旧实例后用相同项目配置启动新版。保留状态目录以继续读取旧任务和预设。若使用已展开的 YAML，需在其中更新 `image`。历史记录与检查点保存在原状态目录。
+拉取或导入 2.0.0 镜像，把项目中的 `DIT_NAS_IMAGE` 改为对应地址，保留原来的四个宿主机挂载路径、账户权限和令牌。停止旧实例后用相同项目配置启动新版。保留状态目录以继续读取旧任务和预设。若使用已展开的 YAML，需在其中更新 `image`。历史记录与检查点保存在原状态目录。
 
 ## 冒烟验证
 

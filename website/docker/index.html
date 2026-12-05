@@ -20,9 +20,16 @@
     <p lang="zh-CN">在铁威马 NAS 或 Linux 主机运行 DIT Pro 2.0.0。需要 Docker Engine 和 Compose v2。</p>
 
     <section>
-      <h2><span lang="en">Load the image</span><span lang="zh-CN">导入镜像</span></h2>
-      <p lang="en">Choose the architecture of the Docker host. Intel and AMD servers use AMD64. ARM NAS units with a 64-bit OS use ARM64.</p>
-      <p lang="zh-CN">按运行 Docker 的主机选镜像。Intel 或 AMD 主机选 AMD64，运行 64 位系统的 ARM NAS 选 ARM64。</p>
+      <h2><span lang="en">Get the image</span><span lang="zh-CN">获取镜像</span></h2>
+      <h3><span lang="en">Pull from GHCR</span><span lang="zh-CN">从 GHCR 拉取</span></h3>
+      <p lang="en">Run this command on the NAS or Linux host. Docker selects the AMD64 or ARM64 image for the host automatically.</p>
+      <p lang="zh-CN">在 NAS 或 Linux 主机上执行。Docker 会自动选择主机对应的 AMD64 或 ARM64 镜像。</p>
+      <pre tabindex="0"><code>docker pull ghcr.io/willz5/dit-pro-nas:2.0.0</code></pre>
+      <p><a href="https://github.com/WillZ5/DIT-Pro/pkgs/container/dit-pro-nas">GitHub Packages</a></p>
+
+      <h3><span lang="en">Import a .tar archive</span><span lang="zh-CN">导入 .tar 镜像</span></h3>
+      <p lang="en">If the host cannot reach GHCR, choose an archive for the Docker host. Intel and AMD servers use AMD64. ARM NAS units with a 64-bit OS use ARM64.</p>
+      <p lang="zh-CN">主机无法访问 GHCR 时，按架构选择镜像包。Intel 或 AMD 主机选 AMD64，运行 64 位系统的 ARM NAS 选 ARM64。</p>
       <p class="file-links">
         <a href="https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/dit-pro-nas_2.0.0_linux-amd64.tar">AMD64 .tar</a>
         <a href="https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/dit-pro-nas_2.0.0_linux-arm64.tar">ARM64 .tar</a>
@@ -59,11 +66,13 @@
       <p lang="en">Edit <code>.env</code>. Use existing, absolute paths on the NAS.</p>
       <p lang="zh-CN">编辑 <code>.env</code>，填写 NAS 上已存在的绝对路径。</p>
       <ul lang="en">
+        <li>Set <code>DIT_NAS_IMAGE=ghcr.io/willz5/dit-pro-nas:2.0.0</code> if you pulled from GHCR. For a .tar import, use <code>DIT_NAS_IMAGE=dit-pro-nas:2.0.0</code>.</li>
         <li><code>DIT_CARD_DIR</code> holds the source folders and is mounted read-only.</li>
         <li><code>DIT_ARCHIVE_DIR</code> stores verified copies. <code>DIT_STATE_DIR</code> stores jobs and checkpoints. Both must be writable and outside the source directory.</li>
         <li><code>DIT_SECRET_FILE</code> is the path to <code>dit_token</code>. Set <code>DIT_UID</code> and <code>DIT_GID</code> to a non-root account with the required directory and token permissions.</li>
       </ul>
       <ul lang="zh-CN">
+        <li>从 GHCR 拉取后，填写 <code>DIT_NAS_IMAGE=ghcr.io/willz5/dit-pro-nas:2.0.0</code>。导入 .tar 时，填写 <code>DIT_NAS_IMAGE=dit-pro-nas:2.0.0</code>。</li>
         <li><code>DIT_CARD_DIR</code> 指向源素材的父目录，以只读方式挂载。</li>
         <li><code>DIT_ARCHIVE_DIR</code> 存放转储副本。<code>DIT_STATE_DIR</code> 存放任务和续传记录。两者都需可写，并放在源目录之外。</li>
         <li><code>DIT_SECRET_FILE</code> 填 <code>dit_token</code> 的完整路径。<code>DIT_UID</code> 和 <code>DIT_GID</code> 填有上述目录权限、可读取令牌的普通 NAS 账户。</li>
@@ -75,8 +84,8 @@ docker compose --env-file .env ps</code></pre>
 
     <section>
       <h2><span lang="en">Use the TerraMaster interface</span><span lang="zh-CN">用铁威马界面部署</span></h2>
-      <p lang="en">Install Docker Engine and open Docker Manager (TOS 6) or Container Manager (TOS 7). Import the matching .tar under <strong>Images → Local Images</strong>. Generate the Compose file below and upload it under <strong>Projects → Add</strong>. Validate and apply it.</p>
-      <p lang="zh-CN">安装 Docker Engine，打开 TOS 6 的 Docker Manager 或 TOS 7 的 Container Manager。在「镜像 → 本地镜像」导入对应的 .tar。生成下面的配置文件，再到「项目 → 添加」上传，验证后应用。</p>
+      <p lang="en">Install Docker Engine and open Docker Manager (TOS 6) or Container Manager (TOS 7). If you are using a .tar archive, import it under <strong>Images → Local Images</strong>. After pulling or importing the image, generate the Compose file below and upload it under <strong>Projects → Add</strong>. Validate and apply it.</p>
+      <p lang="zh-CN">安装 Docker Engine，打开 TOS 6 的 Docker Manager 或 TOS 7 的 Container Manager。使用 .tar 时，在「镜像 → 本地镜像」导入。拉取或导入镜像后，生成下面的配置文件，再到「项目 → 添加」上传，验证后应用。</p>
       <pre tabindex="0"><code>docker compose --env-file .env config &gt; docker-compose.yml</code></pre>
       <p class="file-links">
         <a href="https://help.terra-master.com/docs/TOS6/application/docker-manager/">TOS 6 Docker Manager</a>

@@ -852,8 +852,10 @@
     </div>
 
     <div class="hero-actions">
-      <a href="./software/stable-DIT.Pro_2.0.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" class="btn btn-primary">Download official release</a>
-      <a href="./software/stable-DIT.Pro_2.0.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" data-download-source="local" class="btn btn-secondary" download>Backup download</a>
+      <a href="./software/stable-DIT.Pro_2.0.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" class="btn btn-primary" hidden>Download official release</a>
+      <a href="./software/stable-DIT.Pro_2.0.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" data-download-source="local" class="btn btn-secondary" download hidden>Backup download</a>
+      <a href="./download/?lang=en" data-download-options class="btn btn-ghost">All installers</a>
+      <a href="./docker/?lang=en" class="btn btn-ghost docker-guide-link">Docker setup</a>
       <a href="#safety" class="btn btn-ghost">Learn more ↓</a>
     </div>
 
@@ -1079,6 +1081,7 @@
         titleHtml: "<span class=\"hero-typing-line\"><span class=\"hero-typing-prefix\">Open-sourced</span></span><span class=\"hero-typing-suffix\">Footage offload tool</span>",
         body: "Copy footage to multiple destinations and verify each file.",
         statLbls: ["open licensed", "native builds"],
+        dockerSetup: "Docker setup",
         learnMore: "Learn more ↓"
       },
       preview: {
@@ -1147,6 +1150,7 @@
         titleHtml: "<span class=\"hero-typing-line\"><span class=\"hero-typing-prefix\">开源的</span></span><span class=\"hero-typing-suffix\">影视拷卡工具</span>",
         body: "把素材拷到多个位置，拷完逐个校验文件。",
         statLbls: ["开源许可", "原生构建"],
+        dockerSetup: "Docker 部署",
         learnMore: "了解更多 ↓"
       },
       preview: {
@@ -1368,7 +1372,10 @@
     refreshHeroTyping(language);
     setText('.hero-body', d.hero.body);
     setListText('.hero-stats .stat-lbl:not([data-release-channel-label])', d.hero.statLbls);
-    setText('.hero-actions .btn-ghost', d.hero.learnMore);
+    setText('.hero-actions a[href="#safety"]', d.hero.learnMore);
+    const dockerGuide = document.querySelector('.docker-guide-link');
+    dockerGuide.textContent = d.hero.dockerSetup;
+    dockerGuide.href = './docker/?lang=' + language;
 
     // Hero preview card
     const statusEl = document.querySelector('.preview-status');

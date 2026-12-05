@@ -819,8 +819,10 @@
     </div>
 
     <div class="hero-actions">
-      <a href="./software/stable-DIT.Pro_2.0.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" class="btn btn-primary">Download official release</a>
-      <a href="./software/stable-DIT.Pro_2.0.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" data-download-source="local" class="btn btn-secondary" download>Backup download</a>
+      <a href="./software/stable-DIT.Pro_2.0.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" class="btn btn-primary" hidden>Download official release</a>
+      <a href="./software/stable-DIT.Pro_2.0.0_universal.dmg" data-download-channel="stable" data-download-platform="auto" data-download-source="local" class="btn btn-secondary" download hidden>Backup download</a>
+      <a href="./download/?lang=en" data-download-options class="btn btn-ghost">All installers</a>
+      <a href="./docker/?lang=en" class="btn btn-ghost docker-guide-link">Docker setup</a>
       <a href="#safety" class="btn btn-ghost">Learn more ↓</a>
     </div>
 
@@ -1041,6 +1043,9 @@
       document.querySelectorAll('.lang-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       document.documentElement.dataset.downloadLanguage = btn.dataset.lang;
+      const dockerGuide = document.querySelector('.docker-guide-link');
+      dockerGuide.textContent = btn.dataset.lang === 'zh' ? 'Docker 部署' : 'Docker setup';
+      dockerGuide.href = './docker/?lang=' + btn.dataset.lang;
     });
   });
 </script>

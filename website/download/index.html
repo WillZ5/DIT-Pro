@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en" data-title-zh="下载正式版 · DIT Pro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Choose an official DIT Pro installer for macOS, Windows, Linux, or Docker.">
+  <title>Official downloads · DIT Pro</title>
+  <link rel="icon" type="image/svg+xml" href="../dit-pro-negative.svg">
+  <script src="../page-language.js"></script>
+  <link rel="stylesheet" href="../subpage.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="../"><img src="../dit-pro-negative.svg" alt="" width="28" height="28">DIT Pro</a>
+    <nav aria-label="Language / 语言"><a href="?lang=en" hreflang="en">EN</a><a href="?lang=zh" hreflang="zh-CN">简体中文</a></nav>
+  </header>
+  <main>
+    <h1><span lang="en">Official downloads</span><span lang="zh-CN">下载正式版</span></h1>
+    <p data-manual-version></p>
+    <p data-manual-error hidden>
+      <span lang="en">The installer list could not be loaded. The official release is also available on GitHub.</span>
+      <span lang="zh-CN">暂时无法读取安装包清单。也可以从 GitHub 正式版页面选择文件。</span>
+    </p>
+    <section data-manual-platform="macos">
+      <h2>macOS</h2>
+      <p lang="en">Universal DMG for Apple silicon and Intel.</p>
+      <p lang="zh-CN">通用 DMG，支持 Apple 芯片和 Intel Mac。</p>
+      <div class="file-links">
+        <a data-manual-source="github" hidden><span lang="en">GitHub download</span><span lang="zh-CN">GitHub 下载</span></a>
+        <a data-manual-source="local" hidden><span lang="en">Website download</span><span lang="zh-CN">本站下载</span></a>
+      </div>
+    </section>
+    <section data-manual-platform="windows">
+      <h2>Windows x64</h2>
+      <p lang="en">EXE installer for 64-bit Intel and AMD PCs.</p>
+      <p lang="zh-CN">适用于 Intel 和 AMD 64 位电脑的 EXE 安装包。</p>
+      <div class="file-links">
+        <a data-manual-source="github" hidden><span lang="en">GitHub download</span><span lang="zh-CN">GitHub 下载</span></a>
+        <a data-manual-source="local" hidden><span lang="en">Website download</span><span lang="zh-CN">本站下载</span></a>
+      </div>
+    </section>
+    <section data-manual-platform="linux">
+      <h2>Debian / Ubuntu x64</h2>
+      <p lang="en">DEB package for amd64.</p>
+      <p lang="zh-CN">amd64 架构的 DEB 安装包。</p>
+      <div class="file-links">
+        <a data-manual-source="github" hidden><span lang="en">GitHub download</span><span lang="zh-CN">GitHub 下载</span></a>
+        <a data-manual-source="local" hidden><span lang="en">Website download</span><span lang="zh-CN">本站下载</span></a>
+      </div>
+    </section>
+    <section>
+      <h2>Docker / NAS</h2>
+      <p lang="en">Linux AMD64 and ARM64 images, Compose files, and import commands.</p>
+      <p lang="zh-CN">提供 Linux AMD64 和 ARM64 镜像、Compose 文件和导入命令。</p>
+      <div class="file-links">
+        <a href="https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/dit-pro-nas_2.0.0_linux-amd64.tar">AMD64 .tar</a>
+        <a href="https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/dit-pro-nas_2.0.0_linux-arm64.tar">ARM64 .tar</a>
+        <a lang="en" href="../docker/?lang=en">Docker setup</a>
+        <a lang="zh-CN" href="../docker/?lang=zh">Docker 部署</a>
+      </div>
+    </section>
+    <p><a href="https://github.com/WillZ5/DIT-Pro/releases/latest"><span lang="en">Official release on GitHub</span><span lang="zh-CN">GitHub 正式版页面</span></a></p>
+  </main>
+  <script type="module">
+    import { initManualDownloads } from '../downloads.js';
+    initManualDownloads();
+  </script>
+</body>
+</html>

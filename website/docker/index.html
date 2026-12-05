@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" data-title-zh="Docker 部署 · DIT Pro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Run DIT Pro on TerraMaster NAS or Linux with Docker Compose.">
+  <title>Docker setup · DIT Pro</title>
+  <link rel="icon" type="image/svg+xml" href="../dit-pro-negative.svg">
+  <script src="../page-language.js"></script>
+  <link rel="stylesheet" href="../subpage.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="../"><img src="../dit-pro-negative.svg" alt="" width="28" height="28">DIT Pro</a>
+    <nav aria-label="Language / 语言"><a href="?lang=en" hreflang="en">EN</a><a href="?lang=zh" hreflang="zh-CN">简体中文</a></nav>
+  </header>
+  <main>
+    <h1><span lang="en">Docker setup</span><span lang="zh-CN">Docker 部署</span></h1>
+    <p lang="en">Run DIT Pro 2.0.0 on a TerraMaster NAS or Linux host with Docker Engine and Compose v2.</p>
+    <p lang="zh-CN">在铁威马 NAS 或 Linux 主机运行 DIT Pro 2.0.0。需要 Docker Engine 和 Compose v2。</p>
+
+    <section>
+      <h2><span lang="en">Load the image</span><span lang="zh-CN">导入镜像</span></h2>
+      <p lang="en">Choose the architecture of the Docker host. Intel and AMD servers use AMD64. ARM NAS units with a 64-bit OS use ARM64.</p>
+      <p lang="zh-CN">按运行 Docker 的主机选镜像。Intel 或 AMD 主机选 AMD64，运行 64 位系统的 ARM NAS 选 ARM64。</p>
+      <p class="file-links">
+        <a href="https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/dit-pro-nas_2.0.0_linux-amd64.tar">AMD64 .tar</a>
+        <a href="https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/dit-pro-nas_2.0.0_linux-arm64.tar">ARM64 .tar</a>
+        <a href="https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/SHA256SUMS">SHA256SUMS</a>
+      </p>
+      <p lang="en">Run these commands in the deployment directory on the host. You can also save the archive and checksum on another computer and copy them to the NAS.</p>
+      <p lang="zh-CN">在部署主机的项目目录执行。NAS 无法访问 GitHub 时，可先在另一台电脑下载镜像和校验清单，再拷到 NAS。</p>
+      <pre tabindex="0"><code>(
+  set -e
+  case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) uname -m; exit 1 ;;
+  esac
+  image="dit-pro-nas_2.0.0_linux-${arch}.tar"
+  release="https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0"
+  [ -f "$image" ] || curl -fL "$release/$image" -o "$image"
+  [ -f SHA256SUMS ] || curl -fL "$release/SHA256SUMS" -o SHA256SUMS
+  awk -v file="$image" '$2 == file' SHA256SUMS | sha256sum -c -
+  docker image load -i "$image"
+)</code></pre>
+    </section>
+
+    <section>
+      <h2><span lang="en">Configure and start</span><span lang="zh-CN">配置目录并启动</span></h2>
+      <p class="file-links">
+        <a href="./2.0.0/compose.yaml" download>compose.yaml</a>
+        <a href="./2.0.0/dit-pro.env.example" download>dit-pro.env.example</a>
+      </p>
+      <p lang="en">Save both files in the deployment directory. For a new deployment, create an <code>.env</code> file and a token file.</p>
+      <p lang="zh-CN">把两个文件放进项目目录。首次部署时创建 <code>.env</code> 和令牌文件。</p>
+      <pre tabindex="0"><code>cp -i dit-pro.env.example .env
+(umask 077; set -C; openssl rand -hex 32 &gt; dit_token)</code></pre>
+      <p lang="en">Edit <code>.env</code>. Use existing, absolute paths on the NAS.</p>
+      <p lang="zh-CN">编辑 <code>.env</code>，填写 NAS 上已存在的绝对路径。</p>
+      <ul lang="en">
+        <li><code>DIT_CARD_DIR</code> holds the source folders and is mounted read-only.</li>
+        <li><code>DIT_ARCHIVE_DIR</code> stores verified copies. <code>DIT_STATE_DIR</code> stores jobs and checkpoints. Both must be writable and outside the source directory.</li>
+        <li><code>DIT_SECRET_FILE</code> is the path to <code>dit_token</code>. Set <code>DIT_UID</code> and <code>DIT_GID</code> to a non-root account with the required directory and token permissions.</li>
+      </ul>
+      <ul lang="zh-CN">
+        <li><code>DIT_CARD_DIR</code> 指向源素材的父目录，以只读方式挂载。</li>
+        <li><code>DIT_ARCHIVE_DIR</code> 存放转储副本。<code>DIT_STATE_DIR</code> 存放任务和续传记录。两者都需可写，并放在源目录之外。</li>
+        <li><code>DIT_SECRET_FILE</code> 填 <code>dit_token</code> 的完整路径。<code>DIT_UID</code> 和 <code>DIT_GID</code> 填有上述目录权限、可读取令牌的普通 NAS 账户。</li>
+      </ul>
+      <pre tabindex="0"><code>docker compose --env-file .env config --quiet &amp;&amp;
+docker compose --env-file .env up -d --pull never
+docker compose --env-file .env ps</code></pre>
+    </section>
+
+    <section>
+      <h2><span lang="en">Use the TerraMaster interface</span><span lang="zh-CN">用铁威马界面部署</span></h2>
+      <p lang="en">Install Docker Engine and open Docker Manager (TOS 6) or Container Manager (TOS 7). Import the matching .tar under <strong>Images → Local Images</strong>. Generate the Compose file below and upload it under <strong>Projects → Add</strong>. Validate and apply it.</p>
+      <p lang="zh-CN">安装 Docker Engine，打开 TOS 6 的 Docker Manager 或 TOS 7 的 Container Manager。在「镜像 → 本地镜像」导入对应的 .tar。生成下面的配置文件，再到「项目 → 添加」上传，验证后应用。</p>
+      <pre tabindex="0"><code>docker compose --env-file .env config &gt; docker-compose.yml</code></pre>
+      <p class="file-links">
+        <a href="https://help.terra-master.com/docs/TOS6/application/docker-manager/">TOS 6 Docker Manager</a>
+        <a href="https://help.terra-master.com/docs/TOS7/application/container-manager/">TOS 7 Container Manager</a>
+      </p>
+    </section>
+
+    <section>
+      <h2><span lang="en">Open DIT Pro</span><span lang="zh-CN">打开 DIT Pro</span></h2>
+      <p lang="en">Wait for the service to become healthy. The NAS listens on its loopback address by default. On your computer, replace <code>nas-user@nas-host</code> and open an SSH tunnel to reach it.</p>
+      <p lang="zh-CN">等服务状态变为 healthy。默认端口只在 NAS 本机监听。在电脑上把 <code>nas-user@nas-host</code> 换成实际账号和 NAS 地址，建立 SSH 转发。</p>
+      <pre tabindex="0"><code>ssh -N -L 8787:127.0.0.1:8787 nas-user@nas-host</code></pre>
+      <p lang="en">Open <a href="http://127.0.0.1:8787/">127.0.0.1:8787</a> and enter the contents of <code>dit_token</code>. Keep the state directory and mount paths when upgrading.</p>
+      <p lang="zh-CN">打开 <a href="http://127.0.0.1:8787/">127.0.0.1:8787</a>，输入 <code>dit_token</code> 的内容。升级时保留状态目录和挂载路径。</p>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,4 +1,6 @@
 const GITHUB_RELEASES = 'https://github.com/WillZ5/DIT-Pro/releases/download/';
+const SITE_ROOT = new URL('./', import.meta.url);
+const RELEASE_MANIFEST = new URL('software/latest.json', SITE_ROOT);
 const GITHUB_TIMEOUT_MS = 2500;
 const MANIFEST_TIMEOUT_MS = 2500;
 const INSTALLER_SUFFIXES = { macos: /\.dmg$/i, windows: /\.(exe|msi)$/i, linux: /\.deb$/i };
@@ -8,12 +10,16 @@ const COPY = {
     official: 'Official release',
     downloadOfficial: 'Download official release',
     backup: 'Backup download',
+    installers: 'View installers',
+    allInstallers: 'All installers',
   },
   zh: {
     openSource: '开源',
     official: '正式版',
     downloadOfficial: '下载正式版',
     backup: '备用下载',
+    installers: '查看安装包',
+    allInstallers: '所有安装包',
   },
 };
 
@@ -81,17 +87,39 @@ function prefersWebsiteDownload() {
   return timezone === 'Asia/Shanghai' || languages.some(language => /^zh-(?:hans-)?cn(?:-|$)/i.test(language));
 }
 
-function desktopPlatform() {
-  const { platform, userAgent } = navigator;
-  const client = `${platform} ${userAgent}`;
-  if (/\b(?:Android|CrOS)\b/i.test(client)) return null;
-  if (/windows|win32|win64/i.test(client)) return 'windows';
-  if (/\blinux\b/i.test(client)) {
-    const linuxArchitecture = /\blinux\s+([\w-]+)/i;
-    const architecture = platform.match(linuxArchitecture)?.[1] || userAgent.match(linuxArchitecture)?.[1];
-    return /^(?:x86_64|amd64)$/i.test(architecture) ? 'linux' : null;
+async function desktopPlatform() {
+  const { platform, userAgent, userAgentData, maxTouchPoints } = navigator;
+  const client = `${userAgentData?.platform || ''} ${platform} ${userAgent}`;
+  if (userAgentData?.mobile || /\b(?:Android|CrOS|Chrom(?:e|ium)\s*OS|iPhone|iPad|iPod|iOS|Windows Phone)\b/i.test(client)) return null;
+
+  const reportedPlatform = userAgentData?.platform?.toLowerCase();
+  const windows = reportedPlatform ? reportedPlatform === 'windows' : /\b(?:windows|win32|win64)\b/i.test(client);
+  const linux = reportedPlatform ? reportedPlatform === 'linux' : /\blinux\b/i.test(client);
+  if (!windows && !linux) {
+    const macos = reportedPlatform ? reportedPlatform === 'macos' : /\b(?:MacIntel|MacPPC|Macintosh|macOS)\b/i.test(client);
+    // iPadOS Safari can report the desktop Mac user agent.
+    return macos && (maxTouchPoints ?? 0) <= 1 ? 'macos' : null;
   }
-  return 'macos';
+  if (/\b(?:aarch64|arm(?:64|hf|el|v\d\w*)?|ia64)\b/i.test(client)) return null;
+
+  // Chromium can report a reduced x64 user agent on other architectures.
+  let hints;
+  try {
+    hints = await userAgentData?.getHighEntropyValues?.(['architecture', 'bitness', 'wow64']);
+  } catch {
+    // High-entropy hints may be blocked by the browser.
+  }
+  if (hints?.architecture && hints.architecture !== 'x86') return null;
+  if (windows && hints?.wow64) return 'windows';
+  if (hints?.bitness === '32') return null;
+  if (hints?.architecture === 'x86' && hints?.bitness === '64') return windows ? 'windows' : 'linux';
+
+  if (windows) {
+    return /\b(?:wow64|win64|x86_64|amd64|x64)\b/i.test(client) ? 'windows' : null;
+  }
+  const linuxArchitecture = /\blinux\s+([\w-]+)/i;
+  const architecture = platform.match(linuxArchitecture)?.[1] || userAgent.match(linuxArchitecture)?.[1];
+  return /^(?:x86_64|amd64)$/i.test(architecture) ? 'linux' : null;
 }
 
 async function githubIsReachable(url) {
@@ -113,7 +141,7 @@ async function githubIsReachable(url) {
 }
 
 function setLink(link, href, local) {
-  const url = new URL(href, window.location.href);
+  const url = new URL(href, SITE_ROOT);
   link.href = url.href;
   if (local && url.origin === window.location.origin) {
     link.download = decodeURIComponent(url.pathname.split('/').pop());
@@ -139,16 +167,19 @@ function setText(selector, text) {
 }
 
 export async function initDownloads(defaultTargets) {
-  const platform = desktopPlatform();
   const useWebsite = prefersWebsiteDownload();
   const fallback = defaultRelease(defaultTargets.stable);
+  const manifest = loadManifest(RELEASE_MANIFEST);
   let release = fallback;
+  let platform;
   const links = [...document.querySelectorAll('[data-download-channel]')];
+  const options = [...document.querySelectorAll('[data-download-options]')];
   const downloadRoutes = new WeakMap();
 
   function render() {
     const locale = document.documentElement.dataset.downloadLanguage || document.documentElement.lang;
-    const copy = locale.startsWith('zh') ? COPY.zh : COPY.en;
+    const language = locale.startsWith('zh') ? 'zh' : 'en';
+    const copy = COPY[language];
     const tag = release?.tag || '';
     const targets = release?.targets[platform];
     const linux = release?.targets.linux;
@@ -167,9 +198,22 @@ export async function initDownloads(defaultTargets) {
       link.textContent = backup ? copy.backup : copy.downloadOfficial;
       link.hidden = !href;
       downloadRoutes.delete(link);
-      if (!href) continue;
+      if (!href) {
+        link.removeAttribute('href');
+        link.removeAttribute('download');
+        link.removeAttribute('target');
+        continue;
+      }
       setLink(link, href, local);
       if (!local && targets.local) downloadRoutes.set(link, targets);
+    }
+    for (const link of options) {
+      const mapped = Boolean(targets?.local || targets?.github);
+      link.textContent = mapped ? copy.allInstallers : copy.installers;
+      link.href = new URL(`download/?lang=${language}`, SITE_ROOT).href;
+      link.classList.toggle('btn-ghost', mapped);
+      link.classList.toggle('btn-primary', !mapped);
+      link.hidden = false;
     }
   }
 
@@ -195,6 +239,29 @@ export async function initDownloads(defaultTargets) {
   });
   render();
 
-  release = releaseFromManifest(await loadManifest('./software/latest.json'), fallback);
+  platform = await desktopPlatform();
   render();
+
+  release = releaseFromManifest(await manifest, fallback);
+  render();
+}
+
+export async function initManualDownloads() {
+  const release = releaseFromManifest(await loadManifest(RELEASE_MANIFEST), null);
+  let packagesAvailable = false;
+  for (const row of document.querySelectorAll('[data-manual-platform]')) {
+    const targets = release?.targets[row.dataset.manualPlatform];
+    for (const link of row.querySelectorAll('[data-manual-source]')) {
+      const local = link.dataset.manualSource === 'local';
+      const href = targets?.[link.dataset.manualSource];
+      if (!href) continue;
+      setLink(link, href, local);
+      link.hidden = false;
+      packagesAvailable = true;
+    }
+  }
+  setText('[data-manual-version]', release?.tag || '');
+  for (const message of document.querySelectorAll('[data-manual-error]')) {
+    message.hidden = packagesAvailable;
+  }
 }

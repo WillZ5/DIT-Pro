@@ -1,0 +1,86 @@
+name: Verify public DIT Pro NAS 2.0.0 images
+
+on:
+  push:
+    branches: [codex/verify-nas-ghcr-2.0.0]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Anonymous Linux ${{ matrix.arch }} pull and NAS smoke
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            machine: x86_64
+            config: sha256:7331a7961abb034177d8cb8f25ee785e2f273d76e9bc70a6dffd9f12ff2a8891
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+            config: sha256:c3df1dd4d50b06815cfa459fea219fe8b10216e3f48e2486f614d3e764f75037
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Pull anonymously on the native architecture and verify the released image
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+          EXPECTED_CONFIG: ${{ matrix.config }}
+          IMAGE: ghcr.io/willz5/dit-pro-nas:2.0.0
+        run: |
+          set -euo pipefail
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/ditpro-ghcr-docker-config.XXXXXXXX")
+          export DOCKER_CONFIG
+          unset DOCKER_DEFAULT_PLATFORM DOCKER_AUTH_CONFIG
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          docker pull "$IMAGE"
+          observed=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")
+          test "$observed" = "linux/$ARCH"
+          archive="$RUNNER_TEMP/ditpro-ghcr-native-image.tar"
+          save_args=()
+          if docker image save --help | grep -q -- '--platform'; then
+            save_args=(--platform "linux/$ARCH")
+          fi
+          docker image save "${save_args[@]}" --output "$archive" "$IMAGE"
+          PYTHONDONTWRITEBYTECODE=1 python3 - "$archive" <<'PYIMAGE'
+          import hashlib
+          import json
+          import os
+          import sys
+          import tarfile
+
+          # Docker's displayed Id can be the top-level index on containerd.
+          # Verify the config that the Engine exported with the native image.
+          config_hashes = []
+          with tarfile.open(sys.argv[1]) as archive:
+              for image in json.load(archive.extractfile("manifest.json")):
+                  configuration = archive.extractfile(image["Config"]).read()
+                  config = json.loads(configuration)
+                  if (config["os"], config["architecture"]) == ("linux", os.environ["ARCH"]):
+                      assert config["config"]["Labels"]["org.opencontainers.image.version"] == "2.0.0"
+                      config_hashes.append("sha256:" + hashlib.sha256(configuration).hexdigest())
+          assert config_hashes == [os.environ["EXPECTED_CONFIG"]], config_hashes
+          print(f'Anonymous native pull matched linux/{os.environ["ARCH"]} release config {config_hashes[0]}.')
+          PYIMAGE
+          rm -f -- "$archive"
+          PYTHONDONTWRITEBYTECODE=1 python3 nas/test_console.py --image "$IMAGE" --fixture-mib 512 \
+            --evidence "$RUNNER_TEMP/ghcr-nas-${ARCH}.json" | tee "$RUNNER_TEMP/ghcr-nas-${ARCH}.log"
+
+      - name: Save NAS smoke test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghcr-nas-2.0.0-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/ghcr-nas-${{ matrix.arch }}.json
+            ${{ runner.temp }}/ghcr-nas-${{ matrix.arch }}.log
+          if-no-files-found: warn

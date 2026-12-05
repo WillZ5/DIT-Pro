@@ -1,0 +1,81 @@
+name: Verify official Debian 13 package
+
+on:
+  push:
+    branches: [codex/verify-debian-2.0.0]
+
+permissions:
+  contents: read
+
+jobs:
+  debian:
+    name: Install and start the published amd64 package on Debian 13
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify the package in a fresh Debian 13 container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 -i debian:13-slim bash -s <<'DEBIAN'
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID" = debian
+          test "$VERSION_ID" = 13
+          test "$(dpkg --print-architecture)" = amd64
+          printf 'Runtime distribution: %s\n' "$PRETTY_NAME"
+          getconf GNU_LIBC_VERSION
+
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -qq update
+          apt-get -qq install -y --no-install-recommends ca-certificates curl xvfb xauth dbus-x11 xdotool sqlite3 dunst fonts-liberation
+          work="$(mktemp -d)"
+          cd "$work"
+          curl --fail --silent --show-error --location --retry 3 -o dit-pro.deb \
+            https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0/DIT.Pro_2.0.0_amd64.deb
+          printf '%s  %s\n' 95c9e0c1cb141edea4d8165ed96ece6e62f5fd0f67c054cb2ed3d743c133adf2 dit-pro.deb | sha256sum -c -
+          chmod 0755 "$work"
+          chmod 0644 dit-pro.deb
+          test "$(dpkg-deb -f dit-pro.deb Version)" = 2.0.0
+          test "$(dpkg-deb -f dit-pro.deb Architecture)" = amd64
+          apt-get -qq install -y ./dit-pro.deb
+          dpkg-query -W dit-pro
+          test -x /usr/bin/dit-pro
+          ldd /usr/bin/dit-pro > /tmp/dit-pro-ldd.txt
+          if grep -F 'not found' /tmp/dit-pro-ldd.txt; then exit 1; fi
+
+          useradd -m -s /bin/bash ditcheck
+          install -d -m 0700 -o ditcheck -g ditcheck /tmp/dit-runtime /tmp/dit-data
+          cd /tmp
+          cat > /tmp/dit-pro-smoke.sh <<'SMOKE'
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          export XDG_RUNTIME_DIR=/tmp/dit-runtime
+          export XDG_DATA_HOME=/tmp/dit-data
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1
+          dunst >/tmp/dit-pro-dunst.log 2>&1 &
+          notify_pid=$!
+          /usr/bin/dit-pro >/tmp/dit-pro-app.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" "$notify_pid" 2>/dev/null || true; wait "$app_pid" "$notify_pid" 2>/dev/null || true' EXIT
+          database="$XDG_DATA_HOME/com.ditpro.desktop/dit-pro.db"
+          for attempt in {1..50}; do
+            if ! kill -0 "$app_pid" 2>/dev/null; then break; fi
+            window=$(xdotool search --onlyvisible --name '^DIT Pro$' 2>/dev/null | head -n 1 || true)
+            if [[ -n "$window" && -s "$database" ]]; then
+              if integrity=$(sqlite3 -readonly "$database" "PRAGMA quick_check; SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('jobs','copy_tasks');" 2>/dev/null) && [[ "$integrity" == $'ok\n2' ]]; then
+                sleep 1
+                kill -0 "$app_pid"
+                title=$(xdotool getwindowname "$window")
+                printf 'Verified visible window %s, persistent non-root runtime and SQLite schema/integrity on Debian 13.\n' "$title"
+                exit 0
+              fi
+            fi
+            sleep 1
+          done
+          cat /tmp/dit-pro-app.log /tmp/dit-pro-dunst.log
+          echo 'Debian 13 app startup did not pass the visible-window and database checks.' >&2
+          exit 1
+          SMOKE
+          runuser -u ditcheck -- xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash /tmp/dit-pro-smoke.sh
+          DEBIAN

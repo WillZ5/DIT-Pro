@@ -1,0 +1,77 @@
+name: Publish verified DIT Pro NAS 2.0.0
+
+on:
+  push:
+    branches: [codex/publish-nas-2.0.0]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Load and verify both official image archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base='https://github.com/WillZ5/DIT-Pro/releases/download/v2.0.0'
+          declare -A checksum=(
+            [amd64]='13325e9fef8dfe89e6b9a0788167b3e0af99f488997f21d60543fb83648d048a'
+            [arm64]='fa20a0e751ab5bfc1b76340a31e68356f0743d0b2843c92e03b529a043084c9e'
+          )
+          declare -A config=(
+            [amd64]='sha256:7331a7961abb034177d8cb8f25ee785e2f273d76e9bc70a6dffd9f12ff2a8891'
+            [arm64]='sha256:c3df1dd4d50b06815cfa459fea219fe8b10216e3f48e2486f614d3e764f75037'
+          )
+          for arch in amd64 arm64; do
+            archive="dit-pro-nas_2.0.0_linux-${arch}.tar"
+            curl --fail --silent --show-error --location --retry 3 "$base/$archive" -o "$archive"
+            printf '%s  %s\n' "${checksum[$arch]}" "$archive" | sha256sum -c -
+            docker image load -i "$archive"
+            local='dit-pro-nas:2.0.0'
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$local")" = "linux/$arch"
+            test "$(docker image inspect --format '{{.Id}}' "$local")" = "${config[$arch]}"
+            docker image tag "$local" "ghcr.io/willz5/dit-pro-nas:2.0.0-$arch"
+            rm -- "$archive"
+          done
+      - name: Publish a versioned OCI index
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/dit-ghcr"
+          install -d -m 0700 "$DOCKER_CONFIG"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          repo='ghcr.io/willz5/dit-pro-nas'
+          combined="$repo:2.0.0"
+          if docker buildx imagetools inspect "$combined" >/dev/null 2>&1; then
+            echo "The official image tag already exists. Inspect and compare it before publishing."
+            exit 1
+          fi
+          sources=()
+          declare -A config=(
+            [amd64]='sha256:7331a7961abb034177d8cb8f25ee785e2f273d76e9bc70a6dffd9f12ff2a8891'
+            [arm64]='sha256:c3df1dd4d50b06815cfa459fea219fe8b10216e3f48e2486f614d3e764f75037'
+          )
+          for arch in amd64 arm64; do
+            log="$RUNNER_TEMP/push-$arch.log"
+            docker image push "$repo:2.0.0-$arch" | tee "$log"
+            digest=$(sed -nE 's/^2\.0\.0-[a-z0-9]+: digest: (sha256:[0-9a-f]{64}).*/\1/p' "$log")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            leaf=$(docker buildx imagetools inspect --raw "$repo@$digest")
+            jq -e --arg wanted "${config[$arch]}" '.config.digest == $wanted' <<< "$leaf" >/dev/null
+            sources+=("$repo@$digest")
+          done
+          docker buildx imagetools create --tag "$combined" \
+            --annotation 'index:org.opencontainers.image.source=https://github.com/WillZ5/DIT-Pro' \
+            --annotation 'index:org.opencontainers.image.version=2.0.0' \
+            "${sources[@]}"
+          index=$(docker buildx imagetools inspect --raw "$combined")
+          jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64", "linux/arm64"]' <<< "$index"
+          jq -r '.manifests[] | [.platform.os, .platform.architecture, .digest] | @tsv' <<< "$index"
